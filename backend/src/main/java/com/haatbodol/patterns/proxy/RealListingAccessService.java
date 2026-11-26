@@ -220,6 +220,7 @@ public class RealListingAccessService implements ListingAccessService {
             params.add(location);
         }
 
+        String newStatus = null;
         Object rawStatus = firstPresent(updates, "listing_status", "listingStatus", "status");
         if (rawStatus != null) {
             String matchedStatus = matchAllowed(ALLOWED_STATUSES, String.valueOf(rawStatus));
@@ -229,6 +230,7 @@ public class RealListingAccessService implements ListingAccessService {
                         "Invalid listing_status. Allowed values: " + String.join(", ", ALLOWED_STATUSES) + "."
                 );
             }
+            newStatus = matchedStatus;
             setClauses.add("listing_status = ?");
             params.add(matchedStatus);
         }
@@ -240,35 +242,79 @@ public class RealListingAccessService implements ListingAccessService {
             );
         }
 
+        boolean shouldHaltAutoDrop = "RESERVED".equals(newStatus)
+                || "SOLD".equals(newStatus)
+                || "HIDDEN".equals(newStatus);
+
         String updateSql = "UPDATE product_listings SET "
                 + String.join(", ", setClauses)
                 + ", updated_at = NOW() WHERE listing_id = ?";
 
-        try (Connection conn = DatabasePool.getInstance().getConnection();
-             PreparedStatement ps = conn.prepareStatement(updateSql)) {
+        Connection conn = null;
+        try {
+            conn = DatabasePool.getInstance().getConnection();
+            if (shouldHaltAutoDrop) {
+                conn.setAutoCommit(false);
+            }
 
-            int idx = 1;
-            for (Object param : params) {
-                if (param instanceof Double d) {
-                    ps.setDouble(idx++, d);
-                } else {
-                    ps.setString(idx++, String.valueOf(param));
+            try (PreparedStatement ps = conn.prepareStatement(updateSql)) {
+                int idx = 1;
+                for (Object param : params) {
+                    if (param instanceof Double d) {
+                        ps.setDouble(idx++, d);
+                    } else {
+                        ps.setString(idx++, String.valueOf(param));
+                    }
+                }
+                ps.setLong(idx, listingId);
+
+                int updatedRows = ps.executeUpdate();
+                if (updatedRows == 0) {
+                    if (shouldHaltAutoDrop) {
+                        conn.rollback();
+                    }
+                    throw new ListingAccessException(HttpStatus.NOT_FOUND, "Listing not found.");
                 }
             }
-            ps.setLong(idx, listingId);
 
-            int updatedRows = ps.executeUpdate();
-            if (updatedRows == 0) {
-                throw new ListingAccessException(HttpStatus.NOT_FOUND, "Listing not found.");
+            if (shouldHaltAutoDrop) {
+                try (PreparedStatement haltPs = conn.prepareStatement(
+                        "UPDATE auto_drop_configs SET is_halted = 1 WHERE listing_id = ?")) {
+                    haltPs.setLong(1, listingId);
+                    haltPs.executeUpdate();
+                }
+                conn.commit();
             }
         } catch (ListingAccessException ex) {
             throw ex;
         } catch (SQLException ex) {
+            if (conn != null && shouldHaltAutoDrop) {
+                try {
+                    conn.rollback();
+                } catch (SQLException ignored) {
+                    // Best-effort rollback
+                }
+            }
             throw new ListingAccessException(
                     HttpStatus.INTERNAL_SERVER_ERROR,
                     "Database error while updating listing.",
                     ex
             );
+        } finally {
+            if (conn != null) {
+                if (shouldHaltAutoDrop) {
+                    try {
+                        conn.setAutoCommit(true);
+                    } catch (SQLException ignored) {
+                        // Ignore
+                    }
+                }
+                try {
+                    conn.close();
+                } catch (SQLException ignored) {
+                    // Ignore
+                }
+            }
         }
 
         return getListingDetail(listingId, requester);

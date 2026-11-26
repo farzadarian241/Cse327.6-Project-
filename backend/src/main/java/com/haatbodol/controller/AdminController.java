@@ -2,8 +2,11 @@ package com.haatbodol.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.haatbodol.patterns.factory.NotificationFactory;
+import com.haatbodol.patterns.observer.MarketplaceEventSubject;
 import com.haatbodol.patterns.proxy.ListingAccessException;
 import com.haatbodol.patterns.proxy.ListingAccessService;
+import com.haatbodol.patterns.singleton.AutoDropScheduler;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import com.haatbodol.security.AuthenticatedUser;
 import com.haatbodol.security.JwtService;
@@ -15,6 +18,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
@@ -109,15 +113,18 @@ public class AdminController {
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
     private final ListingAccessService listingAccessProxy;
+    private final MarketplaceEventSubject marketplaceEventSubject;
 
     public AdminController(
             JwtService jwtService,
             ObjectMapper objectMapper,
-            @Qualifier("listingAccessProxy") ListingAccessService listingAccessProxy
+            @Qualifier("listingAccessProxy") ListingAccessService listingAccessProxy,
+            MarketplaceEventSubject marketplaceEventSubject
     ) {
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
         this.listingAccessProxy = listingAccessProxy;
+        this.marketplaceEventSubject = marketplaceEventSubject;
     }
 
     /**
@@ -326,8 +333,10 @@ public class AdminController {
 
     /**
      * PATCH /api/admin/reports/{reportId}
-     * Resolves a moderation report with {@code DISMISS} or {@code REMOVE_LISTING}
-     * (exercising {@link com.haatbodol.patterns.proxy.ListingAccessProxy#deleteListing}).
+     * Resolves a moderation report with {@code DISMISS} or {@code REMOVE_LISTING}.
+     * For {@code REMOVE_LISTING}, hides the listing via {@link ListingAccessService#updateListing}
+     * (preserving the resolved audit record in {@code moderation_reports} instead of cascading delete),
+     * halts Auto-Drop, and notifies the seller via {@link MarketplaceEventSubject}.
      */
     @PatchMapping("/reports/{reportId}")
     public ResponseEntity<Map<String, Object>> resolveReport(
@@ -353,15 +362,27 @@ public class AdminController {
         }
 
         long listingId;
+        long sellerId;
+        String listingTitle;
+        String reportReason;
         try (Connection conn = DatabasePool.getInstance().getConnection()) {
-            try (PreparedStatement findPs = conn.prepareStatement(
-                    "SELECT listing_id FROM moderation_reports WHERE report_id = ? LIMIT 1")) {
+            String findSql = """
+                    SELECT r.listing_id, r.reason, p.seller_id, p.title
+                    FROM moderation_reports r
+                    INNER JOIN product_listings p ON r.listing_id = p.listing_id
+                    WHERE r.report_id = ?
+                    LIMIT 1
+                    """;
+            try (PreparedStatement findPs = conn.prepareStatement(findSql)) {
                 findPs.setLong(1, reportId);
                 try (ResultSet rs = findPs.executeQuery()) {
                     if (!rs.next()) {
                         return errorResponse(HttpStatus.NOT_FOUND, "Moderation report not found.");
                     }
                     listingId = rs.getLong("listing_id");
+                    sellerId = rs.getLong("seller_id");
+                    listingTitle = rs.getString("title");
+                    reportReason = rs.getString("reason");
                 }
             }
 
@@ -379,28 +400,121 @@ public class AdminController {
                 resp.put("message", "Moderation report dismissed.");
                 return ResponseEntity.ok(resp);
             }
-
-            // REMOVE_LISTING: mark ACTION_TAKEN, then remove the listing through the Protection Proxy
-            try (PreparedStatement updatePs = conn.prepareStatement(
-                    "UPDATE moderation_reports SET report_status = 'ACTION_TAKEN', admin_id = ?, resolved_at = NOW() WHERE report_id = ?")) {
-                updatePs.setLong(1, adminUser.getUserId());
-                updatePs.setLong(2, reportId);
-                updatePs.executeUpdate();
-            }
         } catch (ListingAccessException ex) {
             throw ex;
         } catch (Exception ex) {
             return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to process moderation report.");
         }
 
-        // Exercise ListingAccessProxy (ON DELETE CASCADE cleans up dependent rows cleanly)
-        listingAccessProxy.deleteListing(listingId, adminUser);
+        // Hide the listing via ListingAccessProxy (preserves resolved moderation_reports audit record
+        // while removing the item from public marketplace and halting auto_drop_configs)
+        listingAccessProxy.updateListing(listingId, Map.of("listing_status", "HIDDEN"), adminUser);
+
+        try (Connection conn = DatabasePool.getInstance().getConnection();
+             PreparedStatement updatePs = conn.prepareStatement(
+                     "UPDATE moderation_reports SET report_status = 'ACTION_TAKEN', admin_id = ?, resolved_at = NOW() WHERE report_id = ?")) {
+            updatePs.setLong(1, adminUser.getUserId());
+            updatePs.setLong(2, reportId);
+            updatePs.executeUpdate();
+        } catch (Exception ex) {
+            return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Listing was hidden but failed to finalize report status.");
+        }
+
+        if (marketplaceEventSubject != null) {
+            Map<String, Object> eventPayload = new LinkedHashMap<>();
+            eventPayload.put("userId", sellerId);
+            eventPayload.put("listingId", listingId);
+            eventPayload.put("listingTitle", listingTitle);
+            eventPayload.put("reason", reportReason);
+            marketplaceEventSubject.notifyObservers(NotificationFactory.TYPE_LISTING_MODERATED, eventPayload);
+        }
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
         resp.put("action", "REMOVE_LISTING");
-        resp.put("message", "Flagged listing removed via ListingAccessProxy and report resolved.");
+        resp.put("listingId", listingId);
+        resp.put("message", "Flagged listing hidden via ListingAccessProxy, seller notified, and report resolved.");
         return ResponseEntity.ok(resp);
+    }
+
+    /**
+     * POST /api/admin/autodrop/run
+     * Manually executes an Auto-Drop Dutch Auction cycle via Singleton {@link AutoDropScheduler}.
+     */
+    @PostMapping("/autodrop/run")
+    public ResponseEntity<Map<String, Object>> runAutoDropCycle(HttpServletRequest request) {
+        requireAdmin(request);
+        Map<String, Object> result = AutoDropScheduler.getInstance().runDueDrops();
+        return ResponseEntity.ok(result);
+    }
+
+    /**
+     * POST /api/admin/autodrop/simulate/{listingId}
+     * Fast-forwards {@code next_drop_at} by 7 days for live demo evaluation of Auto-Drop.
+     */
+    @PostMapping("/autodrop/simulate/{listingId}")
+    public ResponseEntity<Map<String, Object>> simulateAutoDropTick(
+            @PathVariable("listingId") long listingId,
+            HttpServletRequest request
+    ) {
+        requireAdmin(request);
+
+        try (Connection conn = DatabasePool.getInstance().getConnection()) {
+            String checkSql = """
+                    SELECT adc.config_id, adc.is_halted, adc.next_drop_at, p.listing_status, p.auto_drop_enabled
+                    FROM auto_drop_configs adc
+                    INNER JOIN product_listings p ON adc.listing_id = p.listing_id
+                    WHERE adc.listing_id = ?
+                    LIMIT 1
+                    """;
+            boolean isHalted;
+            boolean autoDropEnabled;
+            String listingStatus;
+            try (PreparedStatement ps = conn.prepareStatement(checkSql)) {
+                ps.setLong(1, listingId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return errorResponse(HttpStatus.NOT_FOUND, "Auto-Drop configuration not found for this listing.");
+                    }
+                    isHalted = rs.getInt("is_halted") == 1;
+                    autoDropEnabled = rs.getInt("auto_drop_enabled") == 1;
+                    listingStatus = rs.getString("listing_status");
+                }
+            }
+
+            if (isHalted || !autoDropEnabled || !"AVAILABLE".equalsIgnoreCase(listingStatus)) {
+                return errorResponse(HttpStatus.BAD_REQUEST,
+                        "Auto-Drop cannot be simulated for a halted or non-available listing.");
+            }
+
+            try (PreparedStatement updatePs = conn.prepareStatement(
+                    "UPDATE auto_drop_configs SET next_drop_at = DATE_SUB(next_drop_at, INTERVAL 7 DAY) WHERE listing_id = ? AND is_halted = 0")) {
+                updatePs.setLong(1, listingId);
+                updatePs.executeUpdate();
+            }
+
+            Timestamp nextDropAt = null;
+            try (PreparedStatement fetchPs = conn.prepareStatement(
+                    "SELECT next_drop_at FROM auto_drop_configs WHERE listing_id = ? LIMIT 1")) {
+                fetchPs.setLong(1, listingId);
+                try (ResultSet rs = fetchPs.executeQuery()) {
+                    if (rs.next()) {
+                        nextDropAt = rs.getTimestamp("next_drop_at");
+                    }
+                }
+            }
+
+            Map<String, Object> resp = new LinkedHashMap<>();
+            resp.put("success", true);
+            resp.put("listingId", listingId);
+            resp.put("next_drop_at", nextDropAt != null ? nextDropAt.toInstant().toString() : null);
+            resp.put("message", "Simulated +7 days: next_drop_at fast-forwarded by 7 days.");
+            return ResponseEntity.ok(resp);
+        } catch (ListingAccessException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            return errorResponse(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to simulate Auto-Drop schedule advance.");
+        }
     }
 
     @ExceptionHandler(ListingAccessException.class)

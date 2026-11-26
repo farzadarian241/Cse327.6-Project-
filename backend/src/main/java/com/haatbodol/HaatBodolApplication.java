@@ -3,6 +3,7 @@ package com.haatbodol;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * Main entry point for the HaatBodol Spring Boot backend service.
@@ -12,6 +13,7 @@ import org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration;
  * GoF Singleton {@link com.haatbodol.patterns.singleton.DatabasePool}.</p>
  */
 @SpringBootApplication(exclude = {DataSourceAutoConfiguration.class})
+@EnableScheduling
 public class HaatBodolApplication {
 
     public static void main(String[] args) {

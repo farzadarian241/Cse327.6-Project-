@@ -71,7 +71,7 @@ public class AuthController {
     public ResponseEntity<Map<String, Object>> register(HttpServletRequest request) {
         Map<String, Object> body;
         try {
-            body = readJsonBody(request, false);
+            body = readJsonBody(request);
         } catch (IOException ex) {
             return errorResponse(HttpStatus.BAD_REQUEST, "Invalid JSON request payload.");
         }
@@ -189,7 +189,7 @@ public class AuthController {
     public ResponseEntity<Map<String, Object>> login(HttpServletRequest request) {
         Map<String, Object> body;
         try {
-            body = readJsonBody(request, false);
+            body = readJsonBody(request);
         } catch (IOException ex) {
             return errorResponse(HttpStatus.BAD_REQUEST, "Email and password are required.");
         }
@@ -336,7 +336,7 @@ public class AuthController {
         String targetRole = null;
 
         try {
-            Map<String, Object> body = readJsonBody(request, true);
+            Map<String, Object> body = readJsonBody(request);
             if (body != null && body.get("role") instanceof String roleStr && !roleStr.isBlank()) {
                 String upper = roleStr.trim().toUpperCase(Locale.ROOT);
                 if ("BUYER".equals(upper) || "SELLER".equals(upper)) {
@@ -351,14 +351,19 @@ public class AuthController {
         }
 
         try (Connection conn = DatabasePool.getInstance().getConnection()) {
-            if (targetRole == null) {
-                try (PreparedStatement ps = conn.prepareStatement(
-                        "SELECT active_role FROM users WHERE user_id = ? LIMIT 1")) {
-                    ps.setLong(1, userId);
-                    try (ResultSet rs = ps.executeQuery()) {
-                        if (!rs.next()) {
-                            return errorResponse(HttpStatus.NOT_FOUND, "User account not found.");
-                        }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT active_role, account_status FROM users WHERE user_id = ? LIMIT 1")) {
+                ps.setLong(1, userId);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) {
+                        return errorResponse(HttpStatus.NOT_FOUND, "User account not found.");
+                    }
+                    String accountStatus = rs.getString("account_status");
+                    if (!"ACTIVE".equalsIgnoreCase(accountStatus)) {
+                        return errorResponse(HttpStatus.FORBIDDEN,
+                                "Forbidden. Your account is not active.");
+                    }
+                    if (targetRole == null) {
                         String currentRole = rs.getString("active_role");
                         targetRole = "SELLER".equalsIgnoreCase(currentRole) ? "BUYER" : "SELLER";
                     }
@@ -433,11 +438,11 @@ public class AuthController {
         return map;
     }
 
-    private Map<String, Object> readJsonBody(HttpServletRequest request, boolean allowEmpty) throws IOException {
+    private Map<String, Object> readJsonBody(HttpServletRequest request) throws IOException {
         byte[] bytes = request.getInputStream().readAllBytes();
         String raw = new String(bytes, StandardCharsets.UTF_8).trim();
         if (raw.isEmpty()) {
-            return allowEmpty ? null : null;
+            return null;
         }
         return objectMapper.readValue(raw, new TypeReference<Map<String, Object>>() {});
     }

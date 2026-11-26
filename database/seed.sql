@@ -223,7 +223,7 @@ INSERT INTO `product_listings` (
   1,
   NOW() - INTERVAL 6 DAY
 ),
--- 6. Furniture: Otobi Ergonomic High-Back Chair (Tanvir, RESERVED for Negotiation seed)
+-- 6. Furniture: Otobi Ergonomic High-Back Chair (Tanvir, AVAILABLE for active Negotiation seed)
 (
   6,
   2,
@@ -237,7 +237,7 @@ INSERT INTO `product_listings` (
   8200.00,
   7400.00,
   'Bashundhara R/A Block D, Dhaka',
-  'RESERVED',
+  'AVAILABLE',
   1,
   0,
   NOW() - INTERVAL 3 DAY
@@ -428,12 +428,8 @@ INSERT INTO `offer_rounds` (
 (1, 1, 3, 1, 5800.00, 'INITIAL_OFFER', NOW() - INTERVAL 24 HOUR),
 (2, 1, 2, 2, 6200.00, 'COUNTER_OFFER', NOW() - INTERVAL 6 HOUR);
 
--- Direct Chat Messages inside session 1
-INSERT INTO `direct_chat_messages` (
-  `message_id`, `session_id`, `sender_id`, `message_text`, `is_contact_revealed`, `sent_at`
-) VALUES
-(1, 1, 3, 'Hello! Would you consider ৳5,800? I can pick it up tomorrow from NSU Gate 8.', 0, NOW() - INTERVAL 23 HOUR),
-(2, 1, 2, 'Hi Nusrat, ৳5,800 is a bit low for this condition. I can do ৳6,200 firm. Let me know!', 0, NOW() - INTERVAL 6 HOUR);
+-- Direct Chat unlocks only after a negotiation session is ACCEPTED (Deal Locked).
+-- Session 1 is currently in COUNTERED status (Round 2), so no direct_chat_messages are seeded yet.
 
 -- ----------------------------------------------------------------------------
 -- 6. WATCHLIST ITEMS (Sample Bookmarks)
@@ -509,11 +505,11 @@ INSERT INTO `notifications` (
   1,
   3,
   6,
-  'COUNTER_OFFER',
+  'OFFER_COUNTERED',
   'IN_APP',
-  'Counter-Offer Received (৳6,200)',
+  'Counter-Offer Received (Round 2/3)',
   'Tanvir Ahmed has countered your offer with ৳6,200 for "Otobi Ergonomic High-Back Mesh Office Chair".',
-  '/negotiations/1',
+  '/dashboard',
   0,
   NOW() - INTERVAL 6 HOUR
 ),
@@ -521,11 +517,11 @@ INSERT INTO `notifications` (
   2,
   2,
   6,
-  'NEW_OFFER',
+  'OFFER_RECEIVED',
   'IN_APP',
   'New Offer Received (৳5,800)',
   'Nusrat Jahan placed an initial offer of ৳5,800 on "Otobi Ergonomic High-Back Mesh Office Chair".',
-  '/negotiations/1',
+  '/dashboard',
   1,
   NOW() - INTERVAL 24 HOUR
 ),
@@ -533,11 +529,11 @@ INSERT INTO `notifications` (
   3,
   5,
   4,
-  'DEAL_LOCKED',
+  'OFFER_ACCEPTED',
   'IN_APP',
   'Order Completed & Delivered',
   'Your order HB-20261114-001 for "iPad 9th Gen 64GB WiFi with Apple Pencil 1st Gen" is fulfilled. Please leave a review!',
-  '/orders/1',
+  '/dashboard',
   1,
   NOW() - INTERVAL 2 DAY
 );

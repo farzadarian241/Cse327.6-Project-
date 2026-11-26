@@ -156,14 +156,16 @@ public class DashboardController {
                 p.category AS listing_category,
                 img.image_url AS listing_image_url,
                 b.full_name AS buyer_name,
-                s.full_name AS seller_name
+                s.full_name AS seller_name,
+                ur.review_id AS my_review_id
             FROM transaction_orders o
             INNER JOIN product_listings p ON o.listing_id = p.listing_id
             INNER JOIN users b ON o.buyer_id = b.user_id
             INNER JOIN users s ON o.seller_id = s.user_id
             LEFT JOIN listing_images img ON p.listing_id = img.listing_id AND img.display_order = 1
+            LEFT JOIN user_reviews ur ON ur.order_id = o.order_id AND ur.reviewer_id = ?
             WHERE o.buyer_id = ? OR o.seller_id = ?
-            ORDER BY o.completed_at DESC
+            ORDER BY o.completed_at DESC, o.order_id DESC
             """;
 
     private static final String WATCHLIST_SQL = """
@@ -339,10 +341,12 @@ public class DashboardController {
                     row.put("created_at", createdAt != null ? createdAt.toInstant().toString() : null);
                     Timestamp updatedAt = rs.getTimestamp("updated_at");
                     row.put("updated_at", updatedAt != null ? updatedAt.toInstant().toString() : null);
+                    row.put("rounds", new ArrayList<Map<String, Object>>());
                     offers.add(row);
                 }
             }
         }
+        attachRounds(conn, offers);
         return offers;
     }
 
@@ -375,11 +379,74 @@ public class DashboardController {
                     row.put("created_at", createdAt != null ? createdAt.toInstant().toString() : null);
                     Timestamp updatedAt = rs.getTimestamp("updated_at");
                     row.put("updated_at", updatedAt != null ? updatedAt.toInstant().toString() : null);
+                    row.put("rounds", new ArrayList<Map<String, Object>>());
                     offers.add(row);
                 }
             }
         }
+        attachRounds(conn, offers);
         return offers;
+    }
+
+    private void attachRounds(Connection conn, List<Map<String, Object>> sessions) throws SQLException {
+        if (sessions.isEmpty()) {
+            return;
+        }
+        StringBuilder placeholders = new StringBuilder();
+        Map<Long, List<Map<String, Object>>> roundsBySession = new LinkedHashMap<>();
+        for (int i = 0; i < sessions.size(); i++) {
+            long sid = ((Number) sessions.get(i).get("session_id")).longValue();
+            roundsBySession.put(sid, new ArrayList<>());
+            if (i > 0) {
+                placeholders.append(", ");
+            }
+            placeholders.append("?");
+        }
+
+        String sql = """
+                SELECT
+                    r.round_id,
+                    r.session_id,
+                    r.offered_by_id,
+                    u.full_name AS offered_by_name,
+                    r.round_number,
+                    CAST(r.offer_amount AS DOUBLE) AS offer_amount,
+                    r.action_type,
+                    r.created_at
+                FROM offer_rounds r
+                INNER JOIN users u ON r.offered_by_id = u.user_id
+                WHERE r.session_id IN (""" + placeholders + ") ORDER BY r.round_number ASC, r.round_id ASC";
+
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            int idx = 1;
+            for (Long sid : roundsBySession.keySet()) {
+                ps.setLong(idx++, sid);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    long sid = rs.getLong("session_id");
+                    Map<String, Object> round = new LinkedHashMap<>();
+                    round.put("round_id", rs.getLong("round_id"));
+                    round.put("session_id", sid);
+                    round.put("offered_by_id", rs.getLong("offered_by_id"));
+                    round.put("offered_by_name", rs.getString("offered_by_name"));
+                    round.put("round_number", rs.getInt("round_number"));
+                    round.put("offer_amount", getNullableDouble(rs, "offer_amount"));
+                    round.put("action_type", rs.getString("action_type"));
+                    Timestamp createdAt = rs.getTimestamp("created_at");
+                    round.put("created_at", createdAt != null ? createdAt.toInstant().toString() : null);
+                    List<Map<String, Object>> bucket = roundsBySession.get(sid);
+                    if (bucket != null) {
+                        bucket.add(round);
+                    }
+                }
+            }
+        }
+
+        for (Map<String, Object> session : sessions) {
+            long sid = ((Number) session.get("session_id")).longValue();
+            session.put("rounds", roundsBySession.getOrDefault(sid, List.of()));
+        }
     }
 
     private List<Map<String, Object>> fetchMyOrders(Connection conn, long userId) throws SQLException {
@@ -387,10 +454,14 @@ public class DashboardController {
         try (PreparedStatement ps = conn.prepareStatement(MY_ORDERS_SQL)) {
             ps.setLong(1, userId);
             ps.setLong(2, userId);
+            ps.setLong(3, userId);
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     long buyerId = rs.getLong("buyer_id");
                     long sellerId = rs.getLong("seller_id");
+                    Object sessObj = rs.getObject("session_id");
+                    Long sessionId = sessObj instanceof Number num ? num.longValue() : null;
+                    boolean hasReviewed = rs.getObject("my_review_id") != null;
 
                     Map<String, Object> row = new LinkedHashMap<>();
                     row.put("order_id", rs.getLong("order_id"));
@@ -403,6 +474,7 @@ public class DashboardController {
                     row.put("buyer_name", rs.getString("buyer_name"));
                     row.put("seller_id", sellerId);
                     row.put("seller_name", rs.getString("seller_name"));
+                    row.put("session_id", sessionId);
                     row.put("role_in_order", buyerId == userId ? "BUYER" : "SELLER");
                     row.put("final_agreed_price", getNullableDouble(rs, "final_agreed_price"));
                     row.put("payment_method", rs.getString("payment_method"));
@@ -412,6 +484,9 @@ public class DashboardController {
                     row.put("shipping_address", rs.getString("shipping_address"));
                     Timestamp completedAt = rs.getTimestamp("completed_at");
                     row.put("completed_at", completedAt != null ? completedAt.toInstant().toString() : null);
+                    row.put("has_reviewed", hasReviewed);
+                    row.put("hasReviewed", hasReviewed);
+                    row.put("userReviewed", hasReviewed);
                     orders.add(row);
                 }
             }

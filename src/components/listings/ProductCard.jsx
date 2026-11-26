@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import { useRouter } from "next/navigation";
 import {
   MapPin,
   Heart,
@@ -10,17 +10,32 @@ import {
   CheckCircle,
   Clock,
   ShieldCheck,
-  TrendingDown,
-  ArrowRight,
 } from "lucide-react";
 import Badge from "@/components/shared/Badge";
 import StarRating from "@/components/shared/StarRating";
+import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 
 export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted = false }) {
+  const router = useRouter();
+  const { user } = useAuth();
   const { addToCart, isInCart } = useCart();
-  const [saved, setSaved] = useState(isWatchlisted);
+
+  const [saved, setSaved] = useState(Boolean(isWatchlisted));
+  const [watchlistBusy, setWatchlistBusy] = useState(false);
   const [addedToast, setAddedToast] = useState(false);
+  const [feedbackToast, setFeedbackToast] = useState(null);
+  const toastTimerRef = useRef(null);
+
+  useEffect(() => {
+    setSaved(Boolean(isWatchlisted));
+  }, [isWatchlisted]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   if (!listing) return null;
 
@@ -34,7 +49,6 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
     pickup_location = "Dhaka Campus Area",
     listing_status = "AVAILABLE",
     auto_drop_enabled = false,
-    next_drop_at = null,
     image_url = null,
     images = [],
     seller_name = "Campus Student",
@@ -45,13 +59,20 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
     decorators = null,
   } = listing;
 
+  const showToast = (message, tone = "emerald") => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    setFeedbackToast({ message, tone });
+    toastTimerRef.current = setTimeout(() => {
+      setFeedbackToast(null);
+    }, 2200);
+  };
+
   // Resolve best image URL
   let resolvedImage = image_url;
   if (!resolvedImage && Array.isArray(images) && images.length > 0) {
     resolvedImage = images[0].image_url || images[0];
   }
   if (!resolvedImage) {
-    // Category default photographic image
     if (category?.toLowerCase().includes("elect")) resolvedImage = "/uploads/defaults/laptop.jpg";
     else if (category?.toLowerCase().includes("furn")) resolvedImage = "/uploads/defaults/study-desk.jpg";
     else if (category?.toLowerCase().includes("cloth")) resolvedImage = "/uploads/defaults/winter-jacket.jpg";
@@ -63,10 +84,10 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
   const current = Number(current_asking_price) || 0;
   const savings = orig > current ? Math.round(((orig - current) / orig) * 100) : 0;
 
-  const handleCartClick = (e) => {
+  const handleCartClick = async (e) => {
     e.preventDefault();
     e.stopPropagation();
-    addToCart({
+    const added = await addToCart({
       listing_id,
       title,
       current_asking_price: current,
@@ -76,18 +97,83 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
       pickup_location,
       condition: item_condition,
       seller_name,
+      listing_status,
     });
-    setAddedToast(true);
-    setTimeout(() => setAddedToast(false), 2000);
+    if (added !== false) {
+      setAddedToast(true);
+      showToast("Added to cart!", "emerald");
+      setTimeout(() => setAddedToast(false), 2000);
+    } else {
+      showToast("Could not add to cart", "rose");
+    }
   };
 
-  const handleWatchlist = (e) => {
+  const handleWatchlist = async (e) => {
     e.preventDefault();
     e.stopPropagation();
+
+    if (!user) {
+      const currentPath =
+        typeof window !== "undefined"
+          ? window.location.pathname + window.location.search
+          : "/listings";
+      router.push(`/login?redirect=${encodeURIComponent(currentPath)}`);
+      return;
+    }
+
+    if (watchlistBusy) return;
     const nextSaved = !saved;
-    setSaved(nextSaved);
+
     if (onWatchlistToggle) {
-      onWatchlistToggle(listing_id, nextSaved);
+      setSaved(nextSaved);
+      setWatchlistBusy(true);
+      try {
+        await onWatchlistToggle(listing_id, nextSaved);
+        showToast(nextSaved ? "Saved to watchlist" : "Removed from watchlist", "teal");
+      } catch (err) {
+        setSaved(!nextSaved);
+        showToast("Watchlist update failed", "rose");
+      } finally {
+        setWatchlistBusy(false);
+      }
+      return;
+    }
+
+    // Optimistic update backed by /api/watchlist
+    setSaved(nextSaved);
+    setWatchlistBusy(true);
+    try {
+      const res = nextSaved
+        ? await fetch("/api/watchlist", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "include",
+            body: JSON.stringify({ listingId: listing_id, listing_id }),
+          })
+        : await fetch(`/api/watchlist/${listing_id}`, {
+            method: "DELETE",
+            credentials: "include",
+          });
+
+      if (res.status === 401) {
+        setSaved(!nextSaved);
+        router.push("/login");
+        return;
+      }
+
+      if (!res.ok && res.status !== 409) {
+        setSaved(!nextSaved);
+        showToast("Could not update watchlist", "rose");
+        return;
+      }
+
+      showToast(nextSaved ? "Saved to watchlist" : "Removed from watchlist", "teal");
+    } catch (err) {
+      console.warn("Watchlist toggle failed:", err);
+      setSaved(!nextSaved);
+      showToast("Network error updating watchlist", "rose");
+    } finally {
+      setWatchlistBusy(false);
     }
   };
 
@@ -111,11 +197,7 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
           <Badge variant="condition" size="xs">
             {item_condition}
           </Badge>
-          {listing_status !== "AVAILABLE" && (
-            <Badge size="xs">
-              {listing_status}
-            </Badge>
-          )}
+          {listing_status !== "AVAILABLE" && <Badge size="xs">{listing_status}</Badge>}
           {decorators?.campusVerifiedBadge && (
             <span
               title={decorators.campusVerifiedBadge.tooltip}
@@ -127,7 +209,7 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
           )}
         </div>
 
-        {/* Auto-Drop / Deal Badge (Top Right) */}
+        {/* Auto-Drop / Deal Badge & Watchlist Heart (Top Right) */}
         <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10">
           {(decorators?.autoDropBadge?.active ?? auto_drop_enabled) && (
             <span
@@ -147,12 +229,12 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
           <button
             type="button"
             onClick={handleWatchlist}
-            aria-label="Save to Watchlist"
-            className="p-1.5 rounded-full bg-white/90 hover:bg-white text-gray-600 hover:text-rose-500 shadow-sm transition-colors"
+            disabled={watchlistBusy}
+            aria-label={saved ? "Remove from Watchlist" : "Save to Watchlist"}
+            title={saved ? "Remove from Watchlist" : "Save to Watchlist"}
+            className="p-1.5 rounded-full bg-white/90 hover:bg-white text-gray-600 hover:text-rose-500 shadow-sm transition-colors disabled:opacity-60"
           >
-            <Heart
-              className={`w-4 h-4 ${saved ? "fill-rose-500 text-rose-500" : ""}`}
-            />
+            <Heart className={`w-4 h-4 ${saved ? "fill-rose-500 text-rose-500" : ""}`} />
           </button>
         </div>
 
@@ -162,6 +244,24 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
             {category}
           </span>
         </div>
+
+        {/* Toast Feedback Pill (Bottom Right Overlay) */}
+        {(feedbackToast || addedToast) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`absolute bottom-2 right-2 z-20 inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-full shadow-md text-white transition-opacity ${
+              feedbackToast?.tone === "rose"
+                ? "bg-rose-600"
+                : feedbackToast?.tone === "teal"
+                ? "bg-brand-teal"
+                : "bg-emerald-600"
+            }`}
+          >
+            <CheckCircle className="w-3 h-3 flex-shrink-0" />
+            <span>{feedbackToast?.message || "Added to cart!"}</span>
+          </div>
+        )}
       </div>
 
       {/* Card Content */}
@@ -215,9 +315,7 @@ export default function ProductCard({ listing, onWatchlistToggle, isWatchlisted 
                   {decorators.savingsBadge.label}
                 </span>
               ) : savings > 0 ? (
-                <span className="text-xs font-semibold text-emerald-600">
-                  {savings}% off
-                </span>
+                <span className="text-xs font-semibold text-emerald-600">{savings}% off</span>
               ) : null}
             </div>
             {is_negotiable && (

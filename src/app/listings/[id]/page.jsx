@@ -32,9 +32,14 @@ import {
   RefreshCw,
   Shield,
   LogIn,
+  Heart,
+  MessageSquare,
+  Loader2,
+  ExternalLink,
 } from "lucide-react";
 import Badge from "@/components/shared/Badge";
 import StarRating from "@/components/shared/StarRating";
+import OfferSliderModal from "@/components/listings/OfferSliderModal";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 
@@ -132,6 +137,14 @@ export default function ListingDetailPage() {
   // Cart toast feedback
   const [cartToast, setCartToast] = useState(false);
 
+  // Watchlist, Offer Slider & Direct Chat state
+  const [isWatchlisted, setIsWatchlisted] = useState(false);
+  const [watchlistBusy, setWatchlistBusy] = useState(false);
+  const [watchlistToast, setWatchlistToast] = useState(null); // { type, text }
+  const [offerModalOpen, setOfferModalOpen] = useState(false);
+  const [offerSuccessInfo, setOfferSuccessInfo] = useState(null); // { sessionId, offerAmount }
+  const [matchedSessionId, setMatchedSessionId] = useState(null);
+
   // Report modal state
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState(REPORT_REASONS[0]);
@@ -184,6 +197,99 @@ export default function ListingDetailPage() {
     if (authLoading) return;
     fetchListing();
   }, [fetchListing, authLoading, user?.user_id, user?.account_type]);
+
+  // Sync Watchlist status & matched Direct Chat session when authenticated
+  useEffect(() => {
+    if (authLoading || !user || !listing?.listing_id) {
+      setIsWatchlisted(false);
+      setMatchedSessionId(null);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadUserListingContext = async () => {
+      // 1. Check watchlist status
+      if (typeof listing.is_watchlisted === "boolean") {
+        setIsWatchlisted(listing.is_watchlisted);
+      } else {
+        try {
+          const wRes = await fetch("/api/watchlist", { cache: "no-store" });
+          if (wRes.ok) {
+            const wData = await wRes.json().catch(() => ({}));
+            const list = Array.isArray(wData)
+              ? wData
+              : Array.isArray(wData.watchlist)
+              ? wData.watchlist
+              : Array.isArray(wData.items)
+              ? wData.items
+              : [];
+            if (!cancelled) {
+              setIsWatchlisted(
+                list.some(
+                  (item) =>
+                    Number(item.listing_id ?? item.listingId) === Number(listing.listing_id)
+                )
+              );
+            }
+          }
+        } catch {
+          // Ignore optional watchlist precheck errors
+        }
+      }
+
+      // 2. Check matched Direct Chat session if RESERVED / SOLD
+      const directSession =
+        listing.matched_session_id ?? listing.session_id ?? listing.active_session_id;
+      if (directSession) {
+        if (!cancelled) setMatchedSessionId(directSession);
+        return;
+      }
+
+      if (
+        (listing.listing_status === "RESERVED" || listing.listing_status === "SOLD") &&
+        listing.contact_unlocked
+      ) {
+        try {
+          const dRes = await fetch("/api/dashboard", { cache: "no-store" });
+          if (dRes.ok) {
+            const dData = await dRes.json().catch(() => ({}));
+            const allOffers = [
+              ...(Array.isArray(dData.incomingOffers) ? dData.incomingOffers : []),
+              ...(Array.isArray(dData.myOffers) ? dData.myOffers : []),
+            ];
+            const accepted = allOffers.find(
+              (o) =>
+                Number(o.listing_id ?? o.listingId) === Number(listing.listing_id) &&
+                String(o.session_status ?? o.sessionStatus).toUpperCase() === "ACCEPTED"
+            );
+            if (!cancelled && accepted) {
+              setMatchedSessionId(accepted.session_id ?? accepted.sessionId);
+            }
+          }
+        } catch {
+          // Ignore optional lookup errors
+        }
+      } else if (!cancelled) {
+        setMatchedSessionId(null);
+      }
+    };
+
+    loadUserListingContext();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authLoading,
+    user,
+    listing?.listing_id,
+    listing?.listing_status,
+    listing?.contact_unlocked,
+    listing?.is_watchlisted,
+    listing?.matched_session_id,
+    listing?.session_id,
+    listing?.active_session_id,
+  ]);
 
   // Normalize gallery images array with fallback
   const galleryImages = useMemo(() => {
@@ -284,6 +390,62 @@ export default function ListingDetailPage() {
     });
     setCartToast(true);
     setTimeout(() => setCartToast(false), 2500);
+  };
+
+  // Handle Watchlist Toggle (POST /api/watchlist | DELETE /api/watchlist/{id})
+  const handleToggleWatchlist = async () => {
+    if (!listing || watchlistBusy) return;
+    if (!user) {
+      router.push(`/login?redirect=/listings/${listing.listing_id}`);
+      return;
+    }
+
+    setWatchlistBusy(true);
+    setWatchlistToast(null);
+    try {
+      if (isWatchlisted) {
+        const res = await fetch(`/api/watchlist/${encodeURIComponent(listing.listing_id)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.message || data.error || "Could not remove from Watchlist.");
+        }
+        setIsWatchlisted(false);
+        setWatchlistToast({ type: "success", text: "Removed from your Watchlist." });
+      } else {
+        const res = await fetch("/api/watchlist", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ listingId: Number(listing.listing_id) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.message || data.error || "Could not add to Watchlist.");
+        }
+        setIsWatchlisted(true);
+        setWatchlistToast({
+          type: "success",
+          text: "Saved to Watchlist! You will be alerted on Auto-Drop price reductions.",
+        });
+      }
+    } catch (err) {
+      setWatchlistToast({
+        type: "error",
+        text: err.message || "Watchlist update failed.",
+      });
+    } finally {
+      setWatchlistBusy(false);
+    }
+  };
+
+  const handleOpenOfferModal = () => {
+    if (!listing) return;
+    if (!user) {
+      router.push(`/login?redirect=/listings/${listing.listing_id}`);
+      return;
+    }
+    setOfferModalOpen(true);
   };
 
   // Handle Report Listing submission via POST /api/listings/{id}/report
@@ -907,16 +1069,18 @@ export default function ListingDetailPage() {
                 <button
                   type="button"
                   onClick={handleAddToCart}
-                  disabled={!isAvailable}
+                  disabled={!isAvailable || Boolean(listing.is_owner)}
                   className={`w-full py-3 px-4 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm ${
-                    isAvailable
+                    isAvailable && !listing.is_owner
                       ? "bg-brand-amber hover:bg-brand-amberHover text-white active:scale-[0.99]"
                       : "bg-gray-100 text-gray-400 cursor-not-allowed border border-gray-200"
                   }`}
                 >
                   <ShoppingCart className="w-4 h-4" />
                   <span>
-                    {isAvailable
+                    {listing.is_owner
+                      ? "Your Own Listing"
+                      : isAvailable
                       ? `Add to Cart — ${formatBDT(askingPrice)}`
                       : `Unavailable (${listing.listing_status})`}
                   </span>
@@ -932,52 +1096,136 @@ export default function ListingDetailPage() {
                 </p>
               )}
 
-              {/* Report Listing Button */}
-              <button
-                type="button"
-                onClick={openReportModal}
-                className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-rose-50 text-gray-700 hover:text-rose-700 border border-gray-300 hover:border-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-              >
-                <Flag className="w-3.5 h-3.5" />
-                <span>Report This Listing</span>
-              </button>
-            </div>
+              {/* Live Make an Offer (70%-85%) Button */}
+              {isAvailable && Boolean(listing.is_negotiable) && !listing.is_owner && (
+                <button
+                  type="button"
+                  onClick={handleOpenOfferModal}
+                  className="w-full py-3 px-4 rounded-xl bg-brand-teal hover:bg-brand-tealHover text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                >
+                  <Sliders className="w-4 h-4" />
+                  <span>
+                    {user
+                      ? "Make an Offer (70%–85%)"
+                      : "Sign In to Make an Offer (70%–85%)"}
+                  </span>
+                </button>
+              )}
 
-            {/* Make an Offer (70%-85% Slider) Planned Workflow Callout */}
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-900">
-                  <Sliders className="w-4 h-4 text-brand-teal" />
-                  <span>Make an Offer (70%–85% Slider)</span>
-                </span>
-                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-[#232F3E] text-amber-300">
-                  Available in Final Milestone (Phase 8)
-                </span>
+              {/* Direct Chat Link for Matched Buyer / Seller on RESERVED or SOLD */}
+              {(listing.listing_status === "RESERVED" || listing.listing_status === "SOLD") &&
+                matchedSessionId && (
+                  <Link
+                    href={`/dashboard/messages/${matchedSessionId}`}
+                    className="w-full py-3 px-4 rounded-xl bg-[#131921] hover:bg-[#232F3E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-sm transition-colors"
+                  >
+                    <MessageSquare className="w-4 h-4 text-brand-amber" />
+                    <span>Open Direct Chat &amp; Handover Hub</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-gray-300" />
+                  </Link>
+                )}
+
+              {offerSuccessInfo && (
+                <div className="text-xs font-semibold text-teal-900 bg-teal-50 border border-teal-200 rounded-lg px-3 py-2.5 flex items-center justify-between gap-2">
+                  <span>
+                    Offer of <strong>{formatBDT(offerSuccessInfo.offerAmount)}</strong> sent!
+                  </span>
+                  <Link
+                    href="/dashboard?tab=offers"
+                    className="underline font-bold text-brand-teal shrink-0"
+                  >
+                    View in Dashboard
+                  </Link>
+                </div>
+              )}
+
+              {/* Watchlist Toggle + Report Row */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {!listing.is_owner && (
+                  <button
+                    type="button"
+                    onClick={handleToggleWatchlist}
+                    disabled={watchlistBusy}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 ${
+                      isWatchlisted
+                        ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-300"
+                        : "bg-white hover:bg-gray-50 text-gray-700 border-gray-300"
+                    }`}
+                  >
+                    {watchlistBusy ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Heart
+                        className={`w-3.5 h-3.5 ${
+                          isWatchlisted ? "fill-rose-500 text-rose-500" : ""
+                        }`}
+                      />
+                    )}
+                    <span>{isWatchlisted ? "Saved in Watchlist" : "Save to Watchlist"}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openReportModal}
+                  className={`py-2.5 px-3 rounded-xl bg-white hover:bg-rose-50 text-gray-700 hover:text-rose-700 border border-gray-300 hover:border-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                    listing.is_owner ? "sm:col-span-2" : ""
+                  }`}
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  <span>Report This Listing</span>
+                </button>
               </div>
 
-              <p className="text-xs text-gray-600 leading-relaxed">
-                Structured anti-lowball bargaining constrains buyer offers strictly between{" "}
-                <strong className="text-gray-900 tabular-nums">
-                  {formatBDT(minOffer70)} (70%)
-                </strong>{" "}
-                and{" "}
-                <strong className="text-gray-900 tabular-nums">
-                  {formatBDT(maxOffer85)} (85%)
-                </strong>{" "}
-                across up to 3 rounds. Accepting an offer locks the deal and unlocks seller contact info.
-              </p>
+              {watchlistToast && (
+                <p
+                  className={`text-xs font-semibold rounded-lg px-3 py-2 border flex items-center justify-between gap-2 ${
+                    watchlistToast.type === "error"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-teal-50 text-teal-800 border-teal-200"
+                  }`}
+                >
+                  <span>{watchlistToast.text}</span>
+                  {watchlistToast.type === "success" && isWatchlisted && (
+                    <Link href="/watchlist" className="underline font-bold shrink-0">
+                      Watchlist
+                    </Link>
+                  )}
+                </p>
+              )}
+            </div>
 
-              {/* Non-interactive preview track */}
-              <div className="pt-1">
-                <div className="h-2 w-full bg-gray-200 rounded-full overflow-hidden">
-                  <div className="h-full w-1/2 mx-auto bg-gradient-to-r from-brand-teal/50 to-brand-amber/50 rounded-full" />
+            {/* Structured 3-Round Bargaining Guide */}
+            {Boolean(listing.is_negotiable) && (
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-gray-900">
+                    <Sliders className="w-4 h-4 text-brand-teal" />
+                    <span>70%–85% Anti-Lowball Offer Range</span>
+                  </span>
+                  <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-teal-100 text-brand-teal border border-teal-200">
+                    Up to 3 Rounds
+                  </span>
                 </div>
-                <div className="flex items-center justify-between text-[11px] font-semibold text-gray-500 mt-1 tabular-nums">
+
+                <p className="text-xs text-gray-600 leading-relaxed">
+                  Buyer offers are strictly bounded between{" "}
+                  <strong className="text-gray-900 tabular-nums">
+                    {formatBDT(minOffer70)} (70%)
+                  </strong>{" "}
+                  and{" "}
+                  <strong className="text-gray-900 tabular-nums">
+                    {formatBDT(maxOffer85)} (85%)
+                  </strong>{" "}
+                  across up to 3 rounds. Accepting an offer locks the deal and unlocks Direct Chat.
+                </p>
+
+                <div className="flex items-center justify-between text-[11px] font-semibold text-gray-500 pt-1 border-t border-slate-200 tabular-nums">
                   <span>70% Floor: {formatBDT(minOffer70)}</span>
                   <span>85% Cap: {formatBDT(maxOffer85)}</span>
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
           {/* ================================================================
@@ -1394,6 +1642,22 @@ export default function ListingDetailPage() {
           </div>
         </div>
       )}
+      {/* Offer Slider Modal (Round 1 Initial Offer) */}
+      <OfferSliderModal
+        isOpen={offerModalOpen}
+        onClose={() => setOfferModalOpen(false)}
+        mode="initial"
+        listing={listing}
+        onSuccess={(data, amount) => {
+          const sid =
+            data?.session?.session_id ??
+            data?.session?.sessionId ??
+            data?.sessionId ??
+            data?.session_id ??
+            null;
+          setOfferSuccessInfo({ sessionId: sid, offerAmount: amount });
+        }}
+      />
     </div>
   );
 }

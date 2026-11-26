@@ -27,6 +27,8 @@ import {
   X,
   Info,
   Sparkles,
+  Play,
+  FastForward,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import Badge from "@/components/shared/Badge";
@@ -132,6 +134,9 @@ export default function AdminDashboardPage() {
   const [processingReportId, setProcessingReportId] = useState(null);
   const [confirmRemoveReport, setConfirmRemoveReport] = useState(null);
   const [processingUserId, setProcessingUserId] = useState(null);
+  const [runningAutoDrop, setRunningAutoDrop] = useState(false);
+  const [autoDropResult, setAutoDropResult] = useState(null);
+  const [simulatingListingId, setSimulatingListingId] = useState(null);
 
   const showToast = useCallback((type, text) => {
     setToast({ type, text });
@@ -259,6 +264,79 @@ export default function AdminDashboardPage() {
       showToast("error", err.message || "Network error updating user status.");
     } finally {
       setProcessingUserId(null);
+    }
+  };
+
+  // Run Auto-Drop Dutch Auction Batch (POST /api/admin/autodrop/run)
+  const handleRunAutoDropCycle = async () => {
+    if (runningAutoDrop) return;
+    setRunningAutoDrop(true);
+    try {
+      const res = await fetch("/api/admin/autodrop/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast("error", data.message || data.error || "Auto-Drop batch run failed.");
+        return;
+      }
+
+      const processedCount = data.processedCount ?? data.processed_count ?? 0;
+      const droppedCount = data.droppedCount ?? data.dropped_count ?? 0;
+      const haltedCount = data.haltedCount ?? data.halted_count ?? 0;
+      const details = Array.isArray(data.details) ? data.details : [];
+
+      setAutoDropResult({
+        processedCount,
+        droppedCount,
+        haltedCount,
+        details,
+        message: data.message || "Auto-Drop Dutch Auction batch executed.",
+        ranAt: new Date().toISOString(),
+      });
+
+      showToast(
+        "success",
+        `Auto-Drop cycle complete: ${processedCount} evaluated, ${droppedCount} dropped, ${haltedCount} halted.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      showToast("error", err.message || "Network error running Auto-Drop batch.");
+    } finally {
+      setRunningAutoDrop(false);
+    }
+  };
+
+  // Optional Simulate +7 Days Helper (POST /api/admin/autodrop/simulate/{listingId})
+  const handleSimulateSevenDays = async (listingId) => {
+    if (!listingId || simulatingListingId) return;
+    setSimulatingListingId(listingId);
+    try {
+      const res = await fetch(`/api/admin/autodrop/simulate/${encodeURIComponent(listingId)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(
+          "error",
+          data.message || data.error || "Simulate +7d endpoint is not available for this item."
+        );
+        return;
+      }
+      showToast(
+        "success",
+        data.message ||
+          `Fast-forwarded Listing #${listingId} schedule by 7 days. Click "Run Auto-Drop Cycle Now" to apply the 5% drop.`
+      );
+      await loadAdminData();
+    } catch (err) {
+      showToast("error", err.message || "Network error simulating +7d drop.");
+    } finally {
+      setSimulatingListingId(null);
     }
   };
 
@@ -1027,30 +1105,115 @@ export default function AdminDashboardPage() {
               )}
 
               {/* =============================================================
-                  TAB 3: AUTO-DROP SCHEDULE OVERVIEW
+                  TAB 3: AUTO-DROP SCHEDULE OVERVIEW & CONTROL PANEL
                   ============================================================= */}
               {activeTab === "autodrop" && (
                 <div className="space-y-4">
-                  {/* Informational Milestone Notice */}
-                  <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-start gap-2.5">
-                      <Info className="w-5 h-5 text-brand-amber shrink-0 mt-0.5" />
-                      <div className="text-xs sm:text-sm text-amber-950">
-                        <p className="font-bold">
-                          Read-Only Auto-Drop Dutch Auction Schedule Monitor
-                        </p>
-                        <p className="text-xs text-amber-900 mt-0.5">
-                          Automated batch price-drop execution, reserve-floor clamping, and
-                          Observer-based watchlist notifications arrive in the{" "}
-                          <strong>Final Milestone (Phase 7)</strong>.
+                  {/* Live Auto-Drop Control Bar */}
+                  <div className="p-4 rounded-xl bg-[#131921] text-white border border-[#232F3E] flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm">
+                    <div className="flex items-start gap-3">
+                      <div className="p-2.5 rounded-lg bg-brand-amber/20 border border-brand-amber/40 text-brand-amber shrink-0">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div className="space-y-0.5">
+                        <h2 className="text-sm sm:text-base font-bold">
+                          Auto-Drop Dutch Auction Engine Control Panel
+                        </h2>
+                        <p className="text-xs text-gray-300 leading-relaxed">
+                          Executes <strong className="text-white">AutoDropScheduler</strong>{" "}
+                          (Singleton mutex), deducts 5% on due listings clamped at reserve floor,
+                          and dispatches <strong className="text-white">Observer</strong> watchlist
+                          alerts.
                         </p>
                       </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-brand-amber text-white shrink-0 self-start sm:self-center">
-                      <Clock className="w-3.5 h-3.5" />
-                      <span>Phase 7 Automation</span>
-                    </span>
+
+                    <button
+                      type="button"
+                      onClick={handleRunAutoDropCycle}
+                      disabled={runningAutoDrop}
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand-amber hover:bg-brand-amberHover text-white text-xs sm:text-sm font-bold shadow-sm transition-colors disabled:opacity-60 shrink-0"
+                    >
+                      {runningAutoDrop ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Running Auto-Drop Cycle...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-4 h-4" />
+                          <span>Run Auto-Drop Cycle Now</span>
+                        </>
+                      )}
+                    </button>
                   </div>
+
+                  {/* Batch Execution Summary Card */}
+                  {autoDropResult && (
+                    <div className="p-4 rounded-xl bg-teal-50 border border-teal-200 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-brand-teal">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" />
+                          <span className="text-xs sm:text-sm font-bold">
+                            Latest Batch Execution Summary
+                          </span>
+                        </div>
+                        <span className="text-[11px] text-teal-800">
+                          {formatDateTime(autoDropResult.ranAt)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2.5 text-center">
+                        <div className="bg-white rounded-lg p-2.5 border border-teal-100">
+                          <span className="block text-[10px] font-bold uppercase text-gray-500">
+                            Processed
+                          </span>
+                          <span className="text-lg font-black text-gray-900 tabular-nums">
+                            {autoDropResult.processedCount}
+                          </span>
+                        </div>
+                        <div className="bg-white rounded-lg p-2.5 border border-teal-100">
+                          <span className="block text-[10px] font-bold uppercase text-emerald-700">
+                            Dropped
+                          </span>
+                          <span className="text-lg font-black text-emerald-700 tabular-nums">
+                            {autoDropResult.droppedCount}
+                          </span>
+                        </div>
+                        <div className="bg-white rounded-lg p-2.5 border border-teal-100">
+                          <span className="block text-[10px] font-bold uppercase text-amber-700">
+                            Halted at Floor
+                          </span>
+                          <span className="text-lg font-black text-brand-amber tabular-nums">
+                            {autoDropResult.haltedCount}
+                          </span>
+                        </div>
+                      </div>
+
+                      {autoDropResult.details.length > 0 && (
+                        <ul className="space-y-1 text-xs text-teal-950 bg-white/80 rounded-lg p-3 border border-teal-100">
+                          {autoDropResult.details.map((d, idx) => (
+                            <li key={idx} className="flex items-center justify-between gap-2">
+                              <span className="font-semibold truncate">
+                                {typeof d === "string"
+                                  ? d
+                                  : d.title ||
+                                    d.listingTitle ||
+                                    `Listing #${d.listingId ?? d.listing_id ?? idx + 1}`}
+                              </span>
+                              {typeof d === "object" && d !== null && (
+                                <span className="text-[11px] font-mono text-gray-700 shrink-0">
+                                  {d.oldPrice != null && d.newPrice != null
+                                    ? `${formatCurrency(d.oldPrice)} → ${formatCurrency(d.newPrice)}`
+                                    : d.status || (d.halted ? "Halted" : "Dropped")}
+                                </span>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
 
                   {/* Auto-Drop Schedule Table */}
                   <div className="overflow-x-auto border border-gray-200 rounded-xl">
@@ -1063,12 +1226,13 @@ export default function AdminDashboardPage() {
                           <th className="px-4 py-3 font-bold">Drop Rule</th>
                           <th className="px-4 py-3 font-bold">Next Scheduled Drop</th>
                           <th className="px-4 py-3 font-bold">Schedule State</th>
+                          <th className="px-4 py-3 font-bold text-right">Demo Trigger</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-gray-100 bg-white text-xs">
                         {autoDropConfigs.length === 0 ? (
                           <tr>
-                            <td colSpan={6} className="px-4 py-10 text-center text-gray-500">
+                            <td colSpan={7} className="px-4 py-10 text-center text-gray-500">
                               No Auto-Drop schedules configured in the database.
                             </td>
                           </tr>
@@ -1084,6 +1248,7 @@ export default function AdminDashboardPage() {
                             const intervalHours = cfg.interval_hours ?? 168;
                             const halted = Boolean(cfg.is_halted);
                             const overdue = !halted && isPastTimestamp(cfg.next_drop_at);
+                            const isSimulating = simulatingListingId === listingId;
 
                             return (
                               <tr
@@ -1138,6 +1303,27 @@ export default function AdminDashboardPage() {
                                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                                       Active
                                     </span>
+                                  )}
+                                </td>
+
+                                <td className="px-4 py-3 text-right">
+                                  {!halted && cfg.listing_status === "AVAILABLE" ? (
+                                    <button
+                                      type="button"
+                                      disabled={isSimulating || runningAutoDrop}
+                                      onClick={() => handleSimulateSevenDays(listingId)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-bold bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 transition-colors disabled:opacity-50"
+                                      title="Fast-forward next_drop_at by 7 days for live evaluation"
+                                    >
+                                      {isSimulating ? (
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      ) : (
+                                        <FastForward className="w-3 h-3" />
+                                      )}
+                                      <span>Simulate +7d</span>
+                                    </button>
+                                  ) : (
+                                    <span className="text-[11px] text-gray-400">—</span>
                                   )}
                                 </td>
                               </tr>

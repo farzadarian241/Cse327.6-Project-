@@ -63,10 +63,6 @@ export default function DepreciationBox({
         .map((l) => l.trim())
         .filter((l) => l.length > 0);
       lines.forEach((line) => items.push(line));
-    } else if (Array.isArray(estimation.explanation)) {
-      estimation.explanation.forEach((item) => {
-        items.push(typeof item === "string" ? item : JSON.stringify(item));
-      });
     }
 
     // Add supplementary strategy factors for transparent breakdown

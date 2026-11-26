@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -17,17 +17,72 @@ import {
   MapPin,
   PlusCircle,
   Repeat,
-  Package,
   LogOut,
   ExternalLink,
   Sparkles,
+  CheckCheck,
+  Loader2,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
 
+function formatRelativeTime(timestamp) {
+  if (!timestamp) return "Just now";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Just now";
+  const diffSeconds = Math.floor((Date.now() - date.getTime()) / 1000);
+  if (diffSeconds < 60) return "Just now";
+  const diffMinutes = Math.floor(diffSeconds / 60);
+  if (diffMinutes < 60) return `${diffMinutes}m ago`;
+  const diffHours = Math.floor(diffMinutes / 60);
+  if (diffHours < 24) return `${diffHours}h ago`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d ago`;
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function normalizeNotification(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.notification_id ?? raw.notificationId ?? raw.id;
+  if (!id) return null;
+  return {
+    id,
+    title: raw.title || "Marketplace Update",
+    message: raw.message_body || raw.messageBody || raw.message || "",
+    type: String(raw.notification_type || raw.notificationType || raw.type || "INFO").toUpperCase(),
+    actionUrl: raw.action_url || raw.actionUrl || "/dashboard",
+    isRead: Boolean(raw.is_read ?? raw.isRead ?? false),
+    sentAt: raw.sent_at || raw.sentAt || raw.created_at || raw.createdAt || null,
+  };
+}
+
+function getNotificationAccent(type, isRead) {
+  if (isRead) {
+    return "bg-gray-50 border-gray-300 opacity-80";
+  }
+  if (type.includes("PRICE_DROP")) {
+    return "bg-amber-50 border-brand-amber";
+  }
+  if (type.includes("ACCEPTED") || type.includes("DEAL")) {
+    return "bg-emerald-50 border-emerald-500";
+  }
+  if (type.includes("REJECTED") || type.includes("MODERATED")) {
+    return "bg-rose-50 border-rose-500";
+  }
+  return "bg-teal-50 border-brand-teal";
+}
+
 export default function Navbar() {
   const router = useRouter();
-  const { user, activeRole, switchRole, unreadNotifications, isCampusVerified, logout } = useAuth();
+  const {
+    user,
+    activeRole,
+    switchRole,
+    unreadNotifications,
+    setUnreadNotifications,
+    isCampusVerified,
+    logout,
+  } = useAuth();
   const { itemCount } = useCart();
 
   // Search state
@@ -41,9 +96,74 @@ export default function Navbar() {
   const [locationMenuOpen, setLocationMenuOpen] = useState(false);
   const [selectedCampus, setSelectedCampus] = useState("Dhaka Campuses (NSU / BRACU / DU)");
 
+  // Live notifications state
+  const [notifications, setNotifications] = useState([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [markingAllRead, setMarkingAllRead] = useState(false);
+
   const accountRef = useRef(null);
   const notificationRef = useRef(null);
   const locationRef = useRef(null);
+
+  const fetchNotifications = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!user) {
+        setNotifications([]);
+        return;
+      }
+      if (!silent) setNotificationsLoading(true);
+      try {
+        const res = await fetch("/api/notifications", {
+          cache: "no-store",
+          credentials: "include",
+        });
+        if (!res.ok) return;
+        const data = await res.json().catch(() => ({}));
+        const rawList = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.notifications)
+          ? data.notifications
+          : Array.isArray(data?.items)
+          ? data.items
+          : [];
+        const normalized = rawList.map(normalizeNotification).filter(Boolean);
+        setNotifications(normalized);
+
+        const unreadCount =
+          typeof data?.unreadCount === "number"
+            ? data.unreadCount
+            : typeof data?.unread_count === "number"
+            ? data.unread_count
+            : normalized.filter((n) => !n.isRead).length;
+        setUnreadNotifications(unreadCount);
+      } catch (err) {
+        console.warn("Failed to load notifications:", err);
+      } finally {
+        if (!silent) setNotificationsLoading(false);
+      }
+    },
+    [user, setUnreadNotifications]
+  );
+
+  // Sync live notifications when user signs in and periodically poll
+  useEffect(() => {
+    if (!user) {
+      setNotifications([]);
+      return;
+    }
+    fetchNotifications({ silent: true });
+    const interval = setInterval(() => {
+      fetchNotifications({ silent: true });
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [user, fetchNotifications]);
+
+  // Refresh when notification popover opens
+  useEffect(() => {
+    if (notificationMenuOpen && user) {
+      fetchNotifications();
+    }
+  }, [notificationMenuOpen, user, fetchNotifications]);
 
   // Close popovers on click outside
   useEffect(() => {
@@ -62,11 +182,55 @@ export default function Navbar() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  const handleNotificationClick = async (notif) => {
+    setNotificationMenuOpen(false);
+    if (!notif.isRead) {
+      setNotifications((prev) =>
+        prev.map((item) => (item.id === notif.id ? { ...item, isRead: true } : item))
+      );
+      setUnreadNotifications((prev) => Math.max(0, Number(prev || 0) - 1));
+      try {
+        await fetch("/api/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({
+            notificationId: notif.id,
+            notification_id: notif.id,
+          }),
+        });
+      } catch (err) {
+        console.warn("Failed to mark notification as read:", err);
+      }
+    }
+    router.push(notif.actionUrl || "/dashboard");
+  };
+
+  const handleMarkAllRead = async () => {
+    if (markingAllRead || notifications.every((n) => n.isRead)) return;
+    setMarkingAllRead(true);
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setUnreadNotifications(0);
+    try {
+      await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({ markAllRead: true, mark_all_read: true }),
+      });
+    } catch (err) {
+      console.warn("Failed to mark all notifications as read:", err);
+    } finally {
+      setMarkingAllRead(false);
+    }
+  };
+
   const handleSearchSubmit = (e) => {
     e.preventDefault();
     const params = new URLSearchParams();
     if (searchQuery.trim()) params.set("search", searchQuery.trim());
     if (searchCategory !== "all") params.set("category", searchCategory);
+    setMobileMenuOpen(false);
     router.push(`/listings?${params.toString()}`);
   };
 
@@ -79,6 +243,11 @@ export default function Navbar() {
     "Agargaon / Mirpur Area",
   ];
 
+  const displayUnread =
+    typeof unreadNotifications === "number"
+      ? unreadNotifications
+      : notifications.filter((n) => !n.isRead).length;
+
   return (
     <header className="w-full flex flex-col z-50 sticky top-0 shadow-md">
       {/* -------------------------------------------------------------
@@ -86,10 +255,10 @@ export default function Navbar() {
           ------------------------------------------------------------- */}
       <div className="bg-[#131921] text-white px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 sm:gap-4 border-b border-[#232F3E]">
         {/* Brand Logo - The ONLY Bangla word allowed on the website */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/"
-            className="flex items-center gap-1.5 focus:outline-none group"
+            className="flex items-center gap-1.5 focus:outline-none group flex-shrink-0"
             aria-label="HaatBodol Home"
           >
             <div className="flex flex-col leading-none">
@@ -153,6 +322,7 @@ export default function Navbar() {
           <select
             value={searchCategory}
             onChange={(e) => setSearchCategory(e.target.value)}
+            aria-label="Filter search by category"
             className="bg-gray-100 text-gray-700 text-xs font-medium px-3 py-2.5 border-r border-gray-300 focus:outline-none hover:bg-gray-200 cursor-pointer"
           >
             <option value="all">All Categories</option>
@@ -181,7 +351,7 @@ export default function Navbar() {
         </form>
 
         {/* Header Actions Right */}
-        <div className="flex items-center gap-1 sm:gap-3">
+        <div className="flex items-center gap-1 sm:gap-2.5 flex-shrink-0">
           {/* Notifications Bell */}
           <div className="relative" ref={notificationRef}>
             <button
@@ -191,56 +361,124 @@ export default function Navbar() {
               aria-label="Notifications"
             >
               <Bell className="w-5 h-5" />
-              {unreadNotifications > 0 && (
-                <span className="absolute top-0.5 right-0.5 bg-brand-amber text-white text-[10px] font-black rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-[#131921]">
-                  {unreadNotifications}
+              {displayUnread > 0 && (
+                <span className="absolute top-0.5 right-0.5 bg-brand-amber text-white text-[10px] font-black rounded-full h-4 min-w-[16px] px-1 flex items-center justify-center border border-[#131921] tabular-nums">
+                  {displayUnread > 99 ? "99+" : displayUnread}
                 </span>
               )}
             </button>
 
             {notificationMenuOpen && (
-              <div className="absolute right-0 mt-2 w-80 bg-white text-gray-800 rounded-md shadow-2xl border border-gray-200 p-3 z-50">
-                <div className="flex items-center justify-between border-b pb-2 mb-2">
-                  <h4 className="text-sm font-bold text-gray-900">Notifications</h4>
-                  <span className="text-xs text-brand-teal font-semibold">
-                    {unreadNotifications} New
-                  </span>
+              <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] sm:w-80 max-w-sm bg-white text-gray-800 rounded-lg shadow-2xl border border-gray-200 p-3 z-50">
+                <div className="flex items-center justify-between border-b pb-2 mb-2 gap-2">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-sm font-bold text-gray-900">Notifications</h4>
+                    {user && (
+                      <span className="text-[11px] text-brand-teal font-semibold bg-teal-50 px-1.5 py-0.5 rounded">
+                        {displayUnread} New
+                      </span>
+                    )}
+                  </div>
+                  {user && displayUnread > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRead}
+                      disabled={markingAllRead}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-teal hover:text-brand-tealHover hover:underline disabled:opacity-50"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>Mark all read</span>
+                    </button>
+                  )}
                 </div>
-                <div className="space-y-2 text-xs">
-                  <div className="p-2 bg-amber-50 border-l-4 border-brand-amber rounded">
-                    <p className="font-semibold text-gray-900">Auto-Drop Price Alert</p>
-                    <p className="text-gray-600 mt-0.5">Sony WH-1000XM4 dropped by 5% to ৳18,525.</p>
-                    <span className="text-[10px] text-gray-400">10m ago</span>
+
+                {!user ? (
+                  <div className="py-5 px-2 text-center space-y-2.5">
+                    <Bell className="w-7 h-7 text-gray-300 mx-auto" />
+                    <p className="text-xs text-gray-600">
+                      Sign in to receive live Auto-Drop price alerts and offer updates.
+                    </p>
+                    <Link
+                      href="/login"
+                      onClick={() => setNotificationMenuOpen(false)}
+                      className="inline-block px-4 py-1.5 rounded bg-brand-amber hover:bg-brand-amberHover text-white text-xs font-bold transition-colors"
+                    >
+                      Sign In
+                    </Link>
                   </div>
-                  <div className="p-2 bg-teal-50 border-l-4 border-brand-teal rounded">
-                    <p className="font-semibold text-gray-900">New Offer Received</p>
-                    <p className="text-gray-600 mt-0.5">Nusrat submitted a 75% offer on MacBook Air M1.</p>
-                    <span className="text-[10px] text-gray-400">2h ago</span>
+                ) : notificationsLoading && notifications.length === 0 ? (
+                  <div className="py-6 flex flex-col items-center justify-center text-gray-500 gap-2">
+                    <Loader2 className="w-5 h-5 animate-spin text-brand-teal" />
+                    <span className="text-xs">Loading notifications...</span>
                   </div>
-                  <div className="p-2 bg-gray-50 border-l-4 border-gray-300 rounded">
-                    <p className="font-semibold text-gray-900">Campus Verification</p>
-                    <p className="text-gray-600 mt-0.5">Your NSU institutional student status is verified.</p>
-                    <span className="text-[10px] text-gray-400">1d ago</span>
+                ) : notifications.length === 0 ? (
+                  <div className="py-6 text-center space-y-1">
+                    <Bell className="w-7 h-7 text-gray-300 mx-auto" />
+                    <p className="text-xs font-semibold text-gray-700">No notifications yet</p>
+                    <p className="text-[11px] text-gray-500">
+                      Price drops and offer activity will appear here.
+                    </p>
                   </div>
+                ) : (
+                  <div className="space-y-2 text-xs max-h-72 overflow-y-auto pr-0.5">
+                    {notifications.map((notif) => (
+                      <button
+                        key={notif.id}
+                        type="button"
+                        onClick={() => handleNotificationClick(notif)}
+                        className={`w-full text-left p-2.5 border-l-4 rounded transition-colors hover:brightness-95 ${getNotificationAccent(
+                          notif.type,
+                          notif.isRead
+                        )}`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="font-semibold text-gray-900 leading-snug">{notif.title}</p>
+                          {!notif.isRead && (
+                            <span
+                              className="w-2 h-2 rounded-full bg-brand-amber flex-shrink-0 mt-1"
+                              title="Unread"
+                            />
+                          )}
+                        </div>
+                        {notif.message && (
+                          <p className="text-gray-600 mt-0.5 leading-snug">{notif.message}</p>
+                        )}
+                        <span className="text-[10px] text-gray-400 mt-1 block">
+                          {formatRelativeTime(notif.sentAt)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="mt-3 pt-2 border-t flex items-center justify-between text-xs">
+                  <Link
+                    href="/watchlist"
+                    onClick={() => setNotificationMenuOpen(false)}
+                    className="font-semibold text-gray-600 hover:text-brand-teal"
+                  >
+                    Watchlist
+                  </Link>
+                  <Link
+                    href="/dashboard"
+                    onClick={() => setNotificationMenuOpen(false)}
+                    className="font-semibold text-brand-teal hover:underline"
+                  >
+                    View Dashboard
+                  </Link>
                 </div>
-                <Link
-                  href="/dashboard"
-                  onClick={() => setNotificationMenuOpen(false)}
-                  className="block text-center mt-3 pt-2 border-t text-xs font-semibold text-brand-teal hover:underline"
-                >
-                  View All in Dashboard
-                </Link>
               </div>
             )}
           </div>
 
-          {/* Watchlist Shortcut */}
+          {/* Watchlist Quick Link */}
           <Link
-            href="/dashboard?tab=watchlist"
-            className="hidden sm:flex items-center gap-1 px-2 py-1 rounded hover:border hover:border-gray-500 border border-transparent text-gray-200 hover:text-white transition-all"
+            href="/watchlist"
+            aria-label="Watchlist"
+            className="flex items-center gap-1 p-1.5 sm:px-2 sm:py-1 rounded hover:border hover:border-gray-500 border border-transparent text-gray-200 hover:text-white transition-all"
           >
-            <Heart className="w-4 h-4 text-rose-400" />
-            <div className="leading-tight text-left">
+            <Heart className="w-5 h-5 sm:w-4 sm:h-4 text-rose-400" />
+            <div className="leading-tight text-left hidden sm:block">
               <span className="text-[10px] text-gray-400 block font-normal">Saved</span>
               <span className="text-xs font-bold text-white block">Watchlist</span>
             </div>
@@ -253,7 +491,7 @@ export default function Navbar() {
                 <button
                   type="button"
                   onClick={() => setAccountMenuOpen(!accountMenuOpen)}
-                  className="flex items-center gap-1.5 px-2 py-1 rounded hover:border hover:border-gray-500 border border-transparent text-left transition-all"
+                  className="flex items-center gap-1.5 px-1.5 sm:px-2 py-1 rounded hover:border hover:border-gray-500 border border-transparent text-left transition-all"
                   aria-label="Account and user role menu"
                 >
                   <div className="leading-tight hidden sm:block">
@@ -292,7 +530,7 @@ export default function Navbar() {
                 </button>
 
                 {accountMenuOpen && (
-                  <div className="absolute right-0 mt-2 w-72 bg-white text-gray-800 rounded-md shadow-2xl border border-gray-200 p-4 z-50">
+                  <div className="absolute right-0 mt-2 w-72 max-w-[calc(100vw-1.5rem)] bg-white text-gray-800 rounded-md shadow-2xl border border-gray-200 p-4 z-50">
                     {/* User Info Header */}
                     <div className="border-b pb-3 mb-3">
                       <div className="flex items-center justify-between">
@@ -374,6 +612,14 @@ export default function Navbar() {
                         <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
                       </Link>
                       <Link
+                        href="/watchlist"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center justify-between p-2 rounded hover:bg-gray-100 font-medium text-gray-700"
+                      >
+                        <span>Saved Watchlist</span>
+                        <Heart className="w-3.5 h-3.5 text-rose-400" />
+                      </Link>
+                      <Link
                         href="/dashboard?tab=offers"
                         onClick={() => setAccountMenuOpen(false)}
                         className="flex items-center justify-between p-2 rounded hover:bg-gray-100 font-medium text-gray-700"
@@ -423,9 +669,7 @@ export default function Navbar() {
                   <span className="text-[10px] text-gray-300 block group-hover:text-amber-400 transition-colors">
                     Hello, Sign in
                   </span>
-                  <span className="text-xs font-bold text-white block">
-                    Accounts
-                  </span>
+                  <span className="text-xs font-bold text-white block">Accounts</span>
                 </div>
                 <div className="sm:hidden p-1">
                   <User className="w-5 h-5 text-gray-200" />
@@ -504,6 +748,13 @@ export default function Navbar() {
             <ShieldCheck className="w-3.5 h-3.5 text-teal-400" />
             <span>Campus Verified</span>
           </Link>
+          <Link
+            href="/watchlist"
+            className="hidden sm:flex items-center gap-1 text-rose-300 hover:text-rose-200 font-semibold py-0.5"
+          >
+            <Heart className="w-3.5 h-3.5 text-rose-400" />
+            <span>Watchlist</span>
+          </Link>
           {user?.account_type === "ADMIN" && (
             <Link
               href="/admin"
@@ -516,7 +767,7 @@ export default function Navbar() {
         </div>
 
         {/* Primary "+ Sell an Item" CTA */}
-        <div className="flex items-center pl-4">
+        <div className="flex items-center pl-4 flex-shrink-0">
           <Link
             href="/listings/new"
             className="bg-brand-amber hover:bg-brand-amberHover text-white px-3 py-1 rounded text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
@@ -544,6 +795,7 @@ export default function Navbar() {
             <button
               type="submit"
               className="bg-brand-amber px-3 py-2 text-white flex items-center justify-center"
+              aria-label="Search"
             >
               <Search className="w-4 h-4" />
             </button>
@@ -593,6 +845,22 @@ export default function Navbar() {
             >
               Campus Verified
             </Link>
+            <Link
+              href="/watchlist"
+              onClick={() => setMobileMenuOpen(false)}
+              className="p-2 bg-[#232F3E] text-rose-300 rounded hover:bg-gray-700 font-semibold flex items-center gap-1.5"
+            >
+              <Heart className="w-3.5 h-3.5 text-rose-400" />
+              <span>Watchlist</span>
+            </Link>
+            <Link
+              href="/cart"
+              onClick={() => setMobileMenuOpen(false)}
+              className="p-2 bg-[#232F3E] text-amber-200 rounded hover:bg-gray-700 font-semibold flex items-center gap-1.5"
+            >
+              <ShoppingCart className="w-3.5 h-3.5 text-brand-amber" />
+              <span>Cart ({itemCount})</span>
+            </Link>
           </div>
 
           {/* User Auth Section in Mobile Drawer */}
@@ -633,7 +901,7 @@ export default function Navbar() {
                   Dashboard
                 </Link>
                 <Link
-                  href="/dashboard?tab=watchlist"
+                  href="/watchlist"
                   onClick={() => setMobileMenuOpen(false)}
                   className="p-2 bg-[#232F3E] rounded hover:bg-gray-700 text-center font-medium text-rose-300"
                 >

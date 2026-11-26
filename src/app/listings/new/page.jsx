@@ -344,13 +344,14 @@ export default function NewListingPage() {
         throw new Error(data.message || data.error || "Failed to create listing. Please check your inputs.");
       }
 
+      const newListingId = data.listingId || data.listing_id || data.id || null;
       setSubmitSuccess(true);
-      setCreatedListingId(data.listing_id || data.listingId || data.id || null);
+      setCreatedListingId(newListingId);
 
-      // Redirect to home page after brief display
+      // Redirect to newly created listing (fallback to dashboard)
       setTimeout(() => {
-        router.push("/");
-      }, 2000);
+        router.push(newListingId ? `/listings/${newListingId}` : "/dashboard");
+      }, 1600);
     } catch (err) {
       console.error("Listing creation error:", err);
       setSubmitError(err.message || "An unexpected error occurred while publishing your listing.");
@@ -431,15 +432,19 @@ export default function NewListingPage() {
 
           <div className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs font-semibold text-emerald-800 mb-6">
             <Sparkles className="w-4 h-4 text-emerald-600" />
-            <span>Redirecting to marketplace catalog in a moment...</span>
+            <span>
+              {createdListingId
+                ? "Redirecting to your live listing page..."
+                : "Redirecting to your seller dashboard..."}
+            </span>
           </div>
 
           <div className="flex justify-center gap-3">
             <Link
-              href="/"
+              href={createdListingId ? `/listings/${createdListingId}` : "/dashboard"}
               className="px-5 py-2.5 bg-brand-teal hover:bg-brand-tealHover text-white text-sm font-bold rounded-lg transition-colors shadow-sm"
             >
-              Go to Homepage
+              {createdListingId ? "View Listing Now" : "Go to Dashboard"}
             </Link>
           </div>
         </div>
