@@ -14,14 +14,137 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ChevronRight,
+  FolderTree,
 } from "lucide-react";
 
-const CATEGORIES = [
-  { value: "", label: "All Categories" },
-  { value: "Electronic Devices", label: "Electronic Devices" },
-  { value: "Furniture", label: "Furniture" },
-  { value: "Clothing", label: "Clothing" },
-];
+const FALLBACK_CATEGORY_TREE = {
+  node_type: "ROOT",
+  name: "All Categories",
+  listing_count: null,
+  children: [
+    {
+      node_type: "COMPOSITE",
+      name: "Electronic Devices",
+      children: [
+        {
+          node_type: "COMPOSITE",
+          name: "Laptops",
+          children: [
+            { node_type: "LEAF", name: "MacBooks", children: [] },
+            { node_type: "LEAF", name: "Windows & Ultrabooks", children: [] },
+          ],
+        },
+        {
+          node_type: "COMPOSITE",
+          name: "Mobile & Tablets",
+          children: [
+            { node_type: "LEAF", name: "Smartphones", children: [] },
+            { node_type: "LEAF", name: "Tablets & E-Readers", children: [] },
+          ],
+        },
+        {
+          node_type: "COMPOSITE",
+          name: "Monitors & Peripherals",
+          children: [
+            { node_type: "LEAF", name: "Monitors & Displays", children: [] },
+            { node_type: "LEAF", name: "Headphones & Audio", children: [] },
+            { node_type: "LEAF", name: "Mice & Keyboards", children: [] },
+          ],
+        },
+      ],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "Furniture",
+      children: [
+        {
+          node_type: "COMPOSITE",
+          name: "Desks & Tables",
+          children: [
+            { node_type: "LEAF", name: "Study Desks", children: [] },
+            { node_type: "LEAF", name: "Laptop & Bedside Tables", children: [] },
+          ],
+        },
+        {
+          node_type: "COMPOSITE",
+          name: "Seating & Storage",
+          children: [
+            { node_type: "LEAF", name: "Ergonomic Chairs", children: [] },
+            { node_type: "LEAF", name: "Bookshelves & Storage", children: [] },
+          ],
+        },
+      ],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "Clothing",
+      children: [
+        {
+          node_type: "COMPOSITE",
+          name: "Outerwear & Hoodies",
+          children: [
+            { node_type: "LEAF", name: "Winter Jackets", children: [] },
+            { node_type: "LEAF", name: "Hoodies & Sweatshirts", children: [] },
+          ],
+        },
+        {
+          node_type: "COMPOSITE",
+          name: "Footwear & Everyday Wear",
+          children: [
+            { node_type: "LEAF", name: "Sneakers & Footwear", children: [] },
+            { node_type: "LEAF", name: "Traditional & Formal", children: [] },
+            { node_type: "LEAF", name: "Casual & Denim", children: [] },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const FALLBACK_LOCATION_TREE = {
+  node_type: "ROOT",
+  name: "All Campus Areas",
+  children: [
+    {
+      node_type: "COMPOSITE",
+      name: "Bashundhara Zone",
+      children: [
+        { node_type: "LEAF", name: "Bashundhara", children: [] },
+        { node_type: "LEAF", name: "NSU", children: [] },
+      ],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "Mohakhali & Badda",
+      children: [
+        { node_type: "LEAF", name: "Mohakhali", children: [] },
+        { node_type: "LEAF", name: "BRACU", children: [] },
+      ],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "Dhanmondi Zone",
+      children: [{ node_type: "LEAF", name: "Dhanmondi", children: [] }],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "DU & Shahbagh",
+      children: [
+        { node_type: "LEAF", name: "Dhaka University", children: [] },
+        { node_type: "LEAF", name: "Nilkhet", children: [] },
+      ],
+    },
+    {
+      node_type: "COMPOSITE",
+      name: "Uttara & Mirpur",
+      children: [
+        { node_type: "LEAF", name: "Uttara", children: [] },
+        { node_type: "LEAF", name: "Mirpur", children: [] },
+      ],
+    },
+  ],
+};
 
 const CONDITIONS = [
   { value: "Like New", label: "Like New", dotClass: "bg-emerald-500" },
@@ -30,19 +153,16 @@ const CONDITIONS = [
   { value: "Needs Repair", label: "Needs Repair", dotClass: "bg-orange-500" },
 ];
 
-const CAMPUS_AREAS = [
-  "Bashundhara",
-  "Dhanmondi",
-  "Mohakhali",
-  "Dhaka University",
-  "Uttara",
-  "Mirpur",
-];
+function nodeContainsName(node, targetName) {
+  if (!node || !targetName) return false;
+  if (String(node.name).toLowerCase() === String(targetName).toLowerCase()) return true;
+  if (!Array.isArray(node.children)) return false;
+  return node.children.some((child) => nodeContainsName(child, targetName));
+}
 
 /**
  * Faceted Filter Sidebar for the HaatBodol Marketplace Browse page.
- * Supports desktop sticky sidebar and mobile collapsible drawer.
- * 100% English UI only.
+ * Renders the Hierarchical Category & Campus Area Composite trees with live recursive listing counts.
  */
 export default function FilterSidebar({
   filters = {},
@@ -50,16 +170,47 @@ export default function FilterSidebar({
   onResetFilters,
   activeFilterCount = 0,
   totalResults = null,
+  categoryTree = null,
+  locationTree = null,
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  // Local controlled inputs for price & custom location so typing is smooth
+  const activeCategoryTree = categoryTree || FALLBACK_CATEGORY_TREE;
+  const activeLocationTree = locationTree || FALLBACK_LOCATION_TREE;
+
+  const [expandedCategories, setExpandedCategories] = useState({
+    "Electronic Devices": true,
+    Furniture: true,
+    Clothing: true,
+  });
+
   const [minPriceInput, setMinPriceInput] = useState(filters.minPrice || "");
   const [maxPriceInput, setMaxPriceInput] = useState(filters.maxPrice || "");
   const [locationInput, setLocationInput] = useState(filters.location || "");
   const [priceError, setPriceError] = useState("");
 
-  // Sync local inputs when URL filters change externally (e.g. chip removal / reset)
+  // Auto-expand ancestor branches when a deep subcategory filter is active in URL
+  useEffect(() => {
+    if (!filters.category) return;
+    const expandMatching = (node, acc) => {
+      if (!node || !Array.isArray(node.children) || node.children.length === 0) return false;
+      const childMatch = node.children.some(
+        (c) =>
+          String(c.name).toLowerCase() === filters.category.toLowerCase() ||
+          expandMatching(c, acc)
+      );
+      if (childMatch && node.name) {
+        acc[node.name] = true;
+      }
+      return childMatch;
+    };
+    const updates = {};
+    expandMatching(activeCategoryTree, updates);
+    if (Object.keys(updates).length > 0) {
+      setExpandedCategories((prev) => ({ ...prev, ...updates }));
+    }
+  }, [filters.category, activeCategoryTree]);
+
   useEffect(() => {
     setMinPriceInput(filters.minPrice || "");
     setMaxPriceInput(filters.maxPrice || "");
@@ -70,7 +221,6 @@ export default function FilterSidebar({
     setLocationInput(filters.location || "");
   }, [filters.location]);
 
-  // Lock body scroll while mobile drawer is open
   useEffect(() => {
     if (!mobileOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -79,6 +229,10 @@ export default function FilterSidebar({
       document.body.style.overflow = prevOverflow;
     };
   }, [mobileOpen]);
+
+  const toggleExpandCategory = (name) => {
+    setExpandedCategories((prev) => ({ ...prev, [name]: !prev[name] }));
+  };
 
   const handleApplyPrice = (e) => {
     if (e) e.preventDefault();
@@ -99,10 +253,7 @@ export default function FilterSidebar({
     }
 
     setPriceError("");
-    onFilterChange({
-      minPrice: minStr,
-      maxPrice: maxStr,
-    });
+    onFilterChange({ minPrice: minStr, maxPrice: maxStr });
   };
 
   const handleApplyLocation = (e) => {
@@ -110,17 +261,15 @@ export default function FilterSidebar({
     onFilterChange({ location: locationInput.trim() });
   };
 
-  const handleCampusPresetClick = (area) => {
-    const isSelected =
-      (filters.location || "").toLowerCase() === area.toLowerCase();
+  const handleCampusClick = (area) => {
+    const isSelected = (filters.location || "").toLowerCase() === area.toLowerCase();
     const nextLocation = isSelected ? "" : area;
     setLocationInput(nextLocation);
     onFilterChange({ location: nextLocation });
   };
 
   const handleConditionClick = (conditionValue) => {
-    const nextCondition =
-      filters.condition === conditionValue ? "" : conditionValue;
+    const nextCondition = filters.condition === conditionValue ? "" : conditionValue;
     onFilterChange({ condition: nextCondition });
   };
 
@@ -134,35 +283,123 @@ export default function FilterSidebar({
     }
   };
 
+  const renderCategoryNode = (node, depth = 0) => {
+    const hasChildren = Array.isArray(node.children) && node.children.length > 0;
+    const isExpanded = Boolean(expandedCategories[node.name]);
+    const isActive =
+      (filters.category || "").toLowerCase() === String(node.name).toLowerCase();
+    const hasActiveDescendant =
+      !isActive && filters.category && nodeContainsName(node, filters.category);
+
+    return (
+      <div key={node.name} className="space-y-0.5">
+        <div
+          className={`flex items-center gap-1 rounded-lg transition-colors ${
+            isActive
+              ? "bg-teal-50 text-brand-teal font-bold border border-teal-200"
+              : hasActiveDescendant
+              ? "bg-teal-50/40 text-teal-900 font-semibold border border-transparent"
+              : "text-gray-700 hover:bg-gray-50 border border-transparent"
+          }`}
+          style={{ paddingLeft: `${depth * 10 + 4}px` }}
+        >
+          {hasChildren ? (
+            <button
+              type="button"
+              onClick={() => toggleExpandCategory(node.name)}
+              className="p-1 text-gray-400 hover:text-gray-700 flex-shrink-0"
+              aria-label={`Toggle ${node.name} subcategories`}
+            >
+              {isExpanded ? (
+                <ChevronDown className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+          ) : (
+            <span className="w-5 flex-shrink-0 text-center text-[10px] text-gray-300">•</span>
+          )}
+
+          <button
+            type="button"
+            onClick={() =>
+              onFilterChange({ category: isActive ? "" : node.name })
+            }
+            className="flex-1 flex items-center justify-between py-1.5 pr-2 text-xs text-left min-w-0"
+          >
+            <span className="truncate">{node.name}</span>
+            <span className="flex items-center gap-1 flex-shrink-0 ml-1">
+              {typeof node.listing_count === "number" && (
+                <span
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full tabular-nums ${
+                    isActive
+                      ? "bg-brand-teal text-white font-bold"
+                      : "bg-gray-100 text-gray-500 font-medium"
+                  }`}
+                >
+                  {node.listing_count}
+                </span>
+              )}
+              {isActive && <Check className="w-3 h-3 text-brand-teal" />}
+            </span>
+          </button>
+        </div>
+
+        {hasChildren && isExpanded && (
+          <div className="space-y-0.5">
+            {node.children.map((child) => renderCategoryNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
   const renderFilterSections = () => (
     <div className="divide-y divide-gray-100">
-      {/* 1. Category Filter */}
+      {/* 1. Hierarchical Category Composite Tree */}
       <div className="p-4">
-        <div className="flex items-center gap-1.5 mb-2.5">
-          <Tag className="w-3.5 h-3.5 text-brand-teal" />
-          <h3 className="text-xs font-bold uppercase tracking-wider text-gray-800">
-            Category
-          </h3>
+        <div className="flex items-center justify-between mb-2.5">
+          <div className="flex items-center gap-1.5">
+            <FolderTree className="w-3.5 h-3.5 text-brand-teal" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-800">
+              Categories
+            </h3>
+          </div>
+          {filters.category && (
+            <button
+              type="button"
+              onClick={() => onFilterChange({ category: "" })}
+              className="text-[11px] font-medium text-brand-teal hover:underline"
+            >
+              All
+            </button>
+          )}
         </div>
+
         <div className="space-y-1">
-          {CATEGORIES.map((cat) => {
-            const isActive = (filters.category || "") === cat.value;
-            return (
-              <button
-                key={cat.value || "all"}
-                type="button"
-                onClick={() => onFilterChange({ category: cat.value })}
-                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors text-left ${
-                  isActive
-                    ? "bg-teal-50 text-brand-teal font-bold border border-teal-200"
-                    : "text-gray-700 hover:bg-gray-50 border border-transparent"
-                }`}
-              >
-                <span>{cat.label}</span>
-                {isActive && <Check className="w-3.5 h-3.5 text-brand-teal flex-shrink-0" />}
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => onFilterChange({ category: "" })}
+            className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors text-left ${
+              !(filters.category || "")
+                ? "bg-teal-50 text-brand-teal font-bold border border-teal-200"
+                : "text-gray-700 hover:bg-gray-50 border border-transparent"
+            }`}
+          >
+            <span className="flex items-center gap-1.5">
+              <Tag className="w-3 h-3" />
+              <span>All Categories</span>
+            </span>
+            {typeof activeCategoryTree?.listing_count === "number" && (
+              <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-gray-100 text-gray-600 tabular-nums">
+                {activeCategoryTree.listing_count}
+              </span>
+            )}
+          </button>
+
+          {(activeCategoryTree?.children || []).map((branch) =>
+            renderCategoryNode(branch, 0)
+          )}
         </div>
       </div>
 
@@ -291,7 +528,7 @@ export default function FilterSidebar({
         </div>
       </div>
 
-      {/* 4. Campus / Pickup Area */}
+      {/* 4. Hierarchical Campus / Pickup Area */}
       <div className="p-4">
         <div className="flex items-center justify-between mb-2.5">
           <div className="flex items-center gap-1.5">
@@ -314,24 +551,53 @@ export default function FilterSidebar({
           )}
         </div>
 
-        {/* Quick campus pills */}
-        <div className="flex flex-wrap gap-1.5 mb-2.5">
-          {CAMPUS_AREAS.map((area) => {
-            const isSelected =
-              (filters.location || "").toLowerCase() === area.toLowerCase();
+        {/* Hierarchical Zone + Area Buttons */}
+        <div className="space-y-2 mb-2.5">
+          {(activeLocationTree?.children || []).map((zone) => {
+            const zoneSelected =
+              (filters.location || "").toLowerCase() === zone.name.toLowerCase();
             return (
-              <button
-                key={area}
-                type="button"
-                onClick={() => handleCampusPresetClick(area)}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors ${
-                  isSelected
-                    ? "bg-brand-teal text-white border-brand-teal shadow-sm"
-                    : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100 hover:border-gray-300"
-                }`}
-              >
-                {area}
-              </button>
+              <div key={zone.name} className="space-y-1">
+                <button
+                  type="button"
+                  onClick={() => handleCampusClick(zone.name)}
+                  className={`w-full flex items-center justify-between px-2 py-1 rounded text-[11px] font-bold transition-colors ${
+                    zoneSelected
+                      ? "bg-brand-teal text-white"
+                      : "bg-gray-100/80 text-gray-700 hover:bg-gray-200/70"
+                  }`}
+                >
+                  <span>{zone.name}</span>
+                  {typeof zone.listing_count === "number" && (
+                    <span className="text-[10px] opacity-80 tabular-nums">
+                      ({zone.listing_count})
+                    </span>
+                  )}
+                </button>
+                <div className="flex flex-wrap gap-1 pl-1">
+                  {(zone.children || []).map((area) => {
+                    const isSelected =
+                      (filters.location || "").toLowerCase() === area.name.toLowerCase();
+                    return (
+                      <button
+                        key={area.name}
+                        type="button"
+                        onClick={() => handleCampusClick(area.name)}
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-medium border transition-colors ${
+                          isSelected
+                            ? "bg-brand-teal text-white border-brand-teal shadow-sm"
+                            : "bg-white text-gray-600 border-gray-200 hover:bg-gray-100"
+                        }`}
+                      >
+                        {area.name}
+                        {typeof area.listing_count === "number" && area.listing_count > 0
+                          ? ` (${area.listing_count})`
+                          : ""}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </div>
@@ -361,7 +627,6 @@ export default function FilterSidebar({
           Marketplace Features
         </h3>
 
-        {/* Auto-Drop Active Toggle */}
         <label
           className={`flex items-start justify-between gap-3 p-2.5 rounded-lg border cursor-pointer transition-all ${
             filters.autodrop
@@ -396,7 +661,6 @@ export default function FilterSidebar({
           </div>
         </label>
 
-        {/* Campus Verified Seller Toggle */}
         <label
           className={`flex items-start justify-between gap-3 p-2.5 rounded-lg border cursor-pointer transition-all ${
             filters.verified
@@ -456,7 +720,6 @@ export default function FilterSidebar({
 
   return (
     <>
-      {/* Mobile Collapsible Filter Trigger Bar */}
       <div className="lg:hidden mb-4">
         <button
           type="button"
@@ -483,7 +746,6 @@ export default function FilterSidebar({
           </span>
         </button>
 
-        {/* Mobile Slide-Over Drawer */}
         {mobileOpen && (
           <div className="fixed inset-0 z-50 lg:hidden flex">
             <div
@@ -530,7 +792,6 @@ export default function FilterSidebar({
         )}
       </div>
 
-      {/* Desktop Sticky Sidebar */}
       <aside className="hidden lg:block w-72 flex-shrink-0">
         <div className="bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden sticky top-28">
           <div className="bg-[#131921] text-white px-4 py-3 flex items-center justify-between">

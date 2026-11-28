@@ -1460,6 +1460,18 @@ function DashboardContent() {
                       --------------------------------------------------------- */}
                   {activeTab === "orders" && (
                     <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                        <span className="text-xs font-semibold text-gray-600">
+                          Showing all {myOrders.length} purchase &amp; sale records
+                        </span>
+                        <Link
+                          href="/orders"
+                          className="inline-flex items-center gap-1 text-xs font-bold text-brand-teal hover:underline"
+                        >
+                          <span>Open Full Order History</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </Link>
+                      </div>
                       {myOrders.length === 0 ? (
                         <div className="text-center py-10 bg-gray-50 rounded-lg border border-dashed border-gray-300">
                           <ShoppingBag className="w-10 h-10 text-gray-400 mx-auto mb-2" />

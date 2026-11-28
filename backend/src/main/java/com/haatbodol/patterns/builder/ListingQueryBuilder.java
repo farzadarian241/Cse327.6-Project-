@@ -64,10 +64,13 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
 
     private String keyword;
     private String category;
+    private List<String> categories;
     private Double minPrice;
     private Double maxPrice;
     private String condition;
     private String location;
+    private List<String> locations;
+    private Long excludedSellerId;
     private Boolean autoDropOnly;
     private Boolean verifiedOnly;
     private String sort = "newest";
@@ -85,7 +88,29 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
         String clean = normalizeFilterText(category);
         if (clean != null && !"all".equalsIgnoreCase(clean)) {
             this.category = clean;
+            this.categories = null;
         } else {
+            this.category = null;
+            this.categories = null;
+        }
+        return this;
+    }
+
+    @Override
+    public ListingQueryBuilder withCategories(List<String> categories) {
+        if (categories == null || categories.isEmpty()) {
+            this.categories = null;
+            return this;
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String item : categories) {
+            String clean = normalizeFilterText(item);
+            if (clean != null && !"all".equalsIgnoreCase(clean)) {
+                cleaned.add(clean);
+            }
+        }
+        this.categories = cleaned.isEmpty() ? null : cleaned;
+        if (this.categories != null) {
             this.category = null;
         }
         return this;
@@ -127,9 +152,37 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
         String clean = normalizeFilterText(location);
         if (clean != null && !"all".equalsIgnoreCase(clean)) {
             this.location = clean;
+            this.locations = null;
         } else {
             this.location = null;
+            this.locations = null;
         }
+        return this;
+    }
+
+    @Override
+    public ListingQueryBuilder withLocations(List<String> locations) {
+        if (locations == null || locations.isEmpty()) {
+            this.locations = null;
+            return this;
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String item : locations) {
+            String clean = normalizeFilterText(item);
+            if (clean != null && !"all".equalsIgnoreCase(clean)) {
+                cleaned.add(clean);
+            }
+        }
+        this.locations = cleaned.isEmpty() ? null : cleaned;
+        if (this.locations != null) {
+            this.location = null;
+        }
+        return this;
+    }
+
+    @Override
+    public ListingQueryBuilder withExcludedSellerId(Long excludedSellerId) {
+        this.excludedSellerId = (excludedSellerId != null && excludedSellerId > 0L) ? excludedSellerId : null;
         return this;
     }
 
@@ -180,6 +233,11 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
         // Always filter public marketplace results to AVAILABLE items
         predicates.add("p.listing_status = 'AVAILABLE'");
 
+        if (excludedSellerId != null) {
+            predicates.add("p.seller_id <> ?");
+            params.add(excludedSellerId);
+        }
+
         if (keyword != null) {
             String likePattern = "%" + keyword + "%";
             predicates.add("(LOWER(p.title) LIKE LOWER(?) OR LOWER(p.description) LIKE LOWER(?) OR LOWER(p.pickup_location) LIKE LOWER(?))");
@@ -188,7 +246,11 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
             params.add(likePattern);
         }
 
-        if (category != null) {
+        if (categories != null && !categories.isEmpty()) {
+            String placeholders = String.join(", ", java.util.Collections.nCopies(categories.size(), "?"));
+            predicates.add("p.category IN (" + placeholders + ")");
+            params.addAll(categories);
+        } else if (category != null) {
             predicates.add("p.category = ?");
             params.add(category);
         }
@@ -208,7 +270,16 @@ public class ListingQueryBuilder implements SqlQueryBuilder {
             params.add(condition);
         }
 
-        if (location != null) {
+        if (locations != null && !locations.isEmpty()) {
+            List<String> locationBranches = new ArrayList<>(locations.size());
+            for (String loc : locations) {
+                String pattern = "%" + loc + "%";
+                locationBranches.add("(LOWER(p.pickup_location) LIKE LOWER(?) OR LOWER(u.campus_area) LIKE LOWER(?))");
+                params.add(pattern);
+                params.add(pattern);
+            }
+            predicates.add("(" + String.join(" OR ", locationBranches) + ")");
+        } else if (location != null) {
             String locationPattern = "%" + location + "%";
             predicates.add("(LOWER(p.pickup_location) LIKE LOWER(?) OR LOWER(u.campus_area) LIKE LOWER(?))");
             params.add(locationPattern);

@@ -140,4 +140,21 @@ class ListingQueryBuilderTest {
         assertEquals(injectionCondition, query.getParameters().get(4));
         assertEquals("%" + injectionLocation + "%", query.getParameters().get(5));
     }
+
+    @Test
+    void supportsHierarchicalCategoriesInClauseAndSellerExclusion() {
+        BuiltSqlQuery query = new ListingQueryBuilder()
+                .withCategories(List.of("Laptops", "MacBooks", "Windows & Ultrabooks"))
+                .withLocations(List.of("Bashundhara", "NSU"))
+                .withExcludedSellerId(2L)
+                .build();
+
+        assertTrue(query.getDataSql().contains("p.seller_id <> ?"));
+        assertTrue(query.getDataSql().contains("p.category IN (?, ?, ?)"));
+        assertTrue(query.getDataSql().contains("LOWER(p.pickup_location) LIKE LOWER(?)"));
+        assertEquals(
+                List.of(2L, "Laptops", "MacBooks", "Windows & Ultrabooks", "%Bashundhara%", "%Bashundhara%", "%NSU%", "%NSU%"),
+                query.getParameters()
+        );
+    }
 }

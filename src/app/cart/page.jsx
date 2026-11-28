@@ -39,7 +39,7 @@ function resolveItemImage(item) {
 export default function CartPage() {
   const router = useRouter();
   const { user } = useAuth();
-  const { items, itemCount, subtotal, loading, removeFromCart, clearCart, refreshCart } =
+  const { items, sellerGroups, itemCount, subtotal, loading, removeFromCart, clearCart, refreshCart } =
     useCart();
 
   const totalOriginal = items.reduce((sum, item) => {
@@ -341,6 +341,36 @@ export default function CartPage() {
                     </span>
                   </div>
                 </div>
+
+                {/* Composite Pattern Seller Meetup Breakdown */}
+                {Array.isArray(sellerGroups) && sellerGroups.length > 0 && (
+                  <div className="pt-3 border-t border-gray-200 space-y-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">
+                      Seller Meetup Groups ({sellerGroups.length})
+                    </p>
+                    <div className="space-y-1.5">
+                      {sellerGroups.map((group, idx) => (
+                        <div
+                          key={group.seller_id || group.title || idx}
+                          className="p-2.5 rounded-lg bg-gray-50 border border-gray-200 text-xs flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-gray-800 truncate">
+                              {group.title}
+                            </p>
+                            <p className="text-[11px] text-gray-500 truncate">
+                              {group.item_count} {group.item_count === 1 ? "item" : "items"}
+                              {group.pickup_location ? ` · ${group.pickup_location}` : ""}
+                            </p>
+                          </div>
+                          <span className="font-bold text-gray-900 tabular-nums shrink-0">
+                            {formatBDT(group.effective_price)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Live Checkout CTA */}
                 <div className="space-y-2.5 pt-1">

@@ -89,10 +89,13 @@ public class BaseListingComponent implements ListingPresentationComponent {
         }
 
         String cat = category != null ? category.toLowerCase(Locale.ROOT) : "";
-        if (cat.contains("furnit") || cat.contains("desk") || cat.contains("chair") || cat.contains("table")) {
+        if (cat.contains("furnit") || cat.contains("desk") || cat.contains("chair")
+                || cat.contains("table") || cat.contains("shelf") || cat.contains("wardrobe") || cat.contains("storage")) {
             return DEFAULT_FURNITURE_IMAGE;
         }
-        if (cat.contains("cloth") || cat.contains("jacket") || cat.contains("wear") || cat.contains("shoe")) {
+        if (cat.contains("cloth") || cat.contains("jacket") || cat.contains("wear")
+                || cat.contains("shoe") || cat.contains("sneaker") || cat.contains("hoodie")
+                || cat.contains("kurta") || cat.contains("denim") || cat.contains("formal")) {
             return DEFAULT_CLOTHING_IMAGE;
         }
         return DEFAULT_ELECTRONICS_IMAGE;

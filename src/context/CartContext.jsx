@@ -90,6 +90,8 @@ function extractCartList(data) {
 export function CartProvider({ children }) {
   const { user, loading: authLoading } = useAuth();
   const [items, setItems] = useState([]);
+  const [sellerGroups, setSellerGroups] = useState([]);
+  const [cartSummary, setCartSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [isGuestInitialized, setIsGuestInitialized] = useState(false);
   const prevUserIdRef = useRef(null);
@@ -134,6 +136,8 @@ export function CartProvider({ children }) {
         const data = await res.json().catch(() => ({}));
         const normalized = extractCartList(data);
         setItems(normalized);
+        setSellerGroups(Array.isArray(data.sellerGroups) ? data.sellerGroups : []);
+        setCartSummary(data.cartSummary || null);
         return normalized;
       }
 
@@ -223,6 +227,8 @@ export function CartProvider({ children }) {
         if (res.ok) {
           const data = await res.json().catch(() => ({}));
           const serverItems = extractCartList(data);
+          setSellerGroups(Array.isArray(data.sellerGroups) ? data.sellerGroups : []);
+          setCartSummary(data.cartSummary || null);
           if (serverItems.length > 0) {
             setItems(serverItems);
           } else {
@@ -262,6 +268,8 @@ export function CartProvider({ children }) {
           const data = await res.json().catch(() => null);
           if (data && (Array.isArray(data.items) || Array.isArray(data.cartItems))) {
             setItems(extractCartList(data));
+            setSellerGroups(Array.isArray(data.sellerGroups) ? data.sellerGroups : []);
+            setCartSummary(data.cartSummary || null);
           }
         }
       } catch (err) {
@@ -274,6 +282,8 @@ export function CartProvider({ children }) {
   const clearCart = useCallback(async () => {
     const previousItems = items;
     setItems([]);
+    setSellerGroups([]);
+    setCartSummary(null);
     try {
       localStorage.removeItem(GUEST_CART_KEY);
     } catch {}
@@ -321,6 +331,8 @@ export function CartProvider({ children }) {
       value={{
         items,
         cartItems: items,
+        sellerGroups,
+        cartSummary,
         itemCount: items.length,
         cartCount: items.length,
         subtotal,

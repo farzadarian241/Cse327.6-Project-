@@ -33,6 +33,31 @@ const CATEGORIES = [
   { id: "Clothing", label: "Clothing", desc: "Campus apparel, jackets, shoes, formal wear" },
 ];
 
+const DEFAULT_SUBCATEGORIES = {
+  "Electronic Devices": [
+    "MacBooks",
+    "Windows & Ultrabooks",
+    "Smartphones",
+    "Tablets & E-Readers",
+    "Monitors & Displays",
+    "Headphones & Audio",
+    "Mice & Keyboards",
+  ],
+  Furniture: [
+    "Study Desks",
+    "Laptop & Bedside Tables",
+    "Ergonomic Chairs",
+    "Bookshelves & Storage",
+  ],
+  Clothing: [
+    "Winter Jackets",
+    "Hoodies & Sweatshirts",
+    "Sneakers & Footwear",
+    "Traditional & Formal",
+    "Casual & Denim",
+  ],
+};
+
 const CONDITIONS = [
   {
     id: "Like New",
@@ -76,6 +101,8 @@ export default function NewListingPage() {
   // Form Fields
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("Electronic Devices");
+  const [subCategory, setSubCategory] = useState("MacBooks");
+  const [leafCategoriesMap, setLeafCategoriesMap] = useState(DEFAULT_SUBCATEGORIES);
   const [description, setDescription] = useState("");
   const [condition, setCondition] = useState("Good");
   const [ageInMonths, setAgeInMonths] = useState("6");
@@ -153,6 +180,27 @@ export default function NewListingPage() {
     },
     []
   );
+
+  // Fetch dynamic leaf categories from /api/categories/tree
+  useEffect(() => {
+    fetch("/api/categories/tree", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || !Array.isArray(data.leafCategories)) return;
+        const grouped = { "Electronic Devices": [], Furniture: [], Clothing: [] };
+        for (const leaf of data.leafCategories) {
+          if (grouped[leaf.root_category]) {
+            grouped[leaf.root_category].push(leaf.name);
+          }
+        }
+        setLeafCategoriesMap((prev) => ({
+          "Electronic Devices": grouped["Electronic Devices"].length ? grouped["Electronic Devices"] : prev["Electronic Devices"],
+          Furniture: grouped.Furniture.length ? grouped.Furniture : prev.Furniture,
+          Clothing: grouped.Clothing.length ? grouped.Clothing : prev.Clothing,
+        }));
+      })
+      .catch(() => null);
+  }, []);
 
   // Trigger estimation when pricing inputs change with a slight debounce
   useEffect(() => {
@@ -308,7 +356,7 @@ export default function NewListingPage() {
       const formData = new FormData();
       formData.append("title", title.trim());
       formData.append("description", description.trim());
-      formData.append("category", category);
+      formData.append("category", subCategory || category);
       formData.append("original_price", originalPrice);
       formData.append("originalPrice", originalPrice);
       formData.append("age_in_months", ageInMonths || "0");
@@ -550,7 +598,11 @@ export default function NewListingPage() {
                       <button
                         type="button"
                         key={cat.id}
-                        onClick={() => setCategory(cat.id)}
+                        onClick={() => {
+                          setCategory(cat.id);
+                          const options = leafCategoriesMap[cat.id] || [];
+                          setSubCategory(options[0] || cat.id);
+                        }}
                         className={`text-left p-3 rounded-lg border text-xs transition-all ${
                           isSelected
                             ? "border-brand-teal bg-teal-50/70 shadow-sm ring-1 ring-brand-teal text-teal-950 font-semibold"
@@ -568,6 +620,25 @@ export default function NewListingPage() {
                     );
                   })}
                 </div>
+              </div>
+
+              {/* Sub-Category Selector (Composite Leaf) */}
+              <div>
+                <label htmlFor="listing-subcategory" className="block text-xs font-bold text-gray-800 uppercase tracking-wide mb-1.5">
+                  Sub-Category <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="listing-subcategory"
+                  value={subCategory}
+                  onChange={(e) => setSubCategory(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 bg-white text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-brand-teal"
+                >
+                  {(leafCategoriesMap[category] || [category]).map((sub) => (
+                    <option key={sub} value={sub}>
+                      {category} &rarr; {sub}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Title Input */}

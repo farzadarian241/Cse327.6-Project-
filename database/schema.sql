@@ -30,13 +30,26 @@ CREATE TABLE IF NOT EXISTS `users` (
   INDEX `idx_users_status` (`account_status`)
 ) ENGINE=InnoDB;
 
+-- 1B. HIERARCHICAL CATEGORIES TABLE (Adjacency List for Pattern 9B Composite)
+CREATE TABLE IF NOT EXISTS `categories` (
+  `category_id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `parent_id` INT UNSIGNED NULL DEFAULT NULL,
+  `name` VARCHAR(100) NOT NULL,
+  `slug` VARCHAR(100) NOT NULL,
+  `description` VARCHAR(255) NULL DEFAULT NULL,
+  PRIMARY KEY (`category_id`),
+  UNIQUE KEY `uq_categories_name` (`name`),
+  UNIQUE KEY `uq_categories_slug` (`slug`),
+  CONSTRAINT `fk_categories_parent` FOREIGN KEY (`parent_id`) REFERENCES `categories`(`category_id`) ON DELETE SET NULL
+) ENGINE=InnoDB;
+
 -- 2. PRODUCT LISTINGS TABLE
 CREATE TABLE IF NOT EXISTS `product_listings` (
   `listing_id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
   `seller_id` INT UNSIGNED NOT NULL,
   `title` VARCHAR(180) NOT NULL,
   `description` TEXT NOT NULL,
-  `category` ENUM('Electronic Devices', 'Furniture', 'Clothing') NOT NULL,
+  `category` VARCHAR(100) NOT NULL,
   `original_price` DECIMAL(10,2) NOT NULL,
   `age_in_months` INT UNSIGNED NOT NULL DEFAULT 0,
   `item_condition` ENUM('Like New', 'Good', 'Fair', 'Needs Repair') NOT NULL,

@@ -127,6 +127,8 @@ function ListingsBrowserContent() {
 
   // Listing fetch state
   const [listings, setListings] = useState([]);
+  const [categoryTree, setCategoryTree] = useState(null);
+  const [locationTree, setLocationTree] = useState(null);
   const [meta, setMeta] = useState({
     count: 0,
     total: 0,
@@ -213,6 +215,7 @@ function ListingsBrowserContent() {
       try {
         const res = await fetch(`/api/listings?${apiParams.toString()}`, {
           cache: "no-store",
+          credentials: "include",
           signal: controller.signal,
         });
 
@@ -259,6 +262,25 @@ function ListingsBrowserContent() {
     fetchListings();
     return () => controller.abort();
   }, [filters, reloadTick]);
+
+  // Fetch hierarchical category & campus location Composite trees
+  useEffect(() => {
+    let active = true;
+    fetch("/api/categories/tree", {
+      cache: "no-store",
+      credentials: "include",
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        if (data.categoryTree) setCategoryTree(data.categoryTree);
+        if (data.locationTree) setLocationTree(data.locationTree);
+      })
+      .catch(() => null);
+    return () => {
+      active = false;
+    };
+  }, [reloadTick]);
 
   // Build active filter chips for quick removal
   const activeChips = useMemo(() => {
@@ -440,6 +462,8 @@ function ListingsBrowserContent() {
           onResetFilters={handleResetFilters}
           activeFilterCount={activeChips.length}
           totalResults={loading ? null : meta.total}
+          categoryTree={categoryTree}
+          locationTree={locationTree}
         />
 
         {/* Right Column: Controls, Active Chips, Grid, Pagination */}

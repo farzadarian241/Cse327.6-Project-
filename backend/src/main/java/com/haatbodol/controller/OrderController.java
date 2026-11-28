@@ -58,11 +58,15 @@ public class OrderController {
                 o.completed_at,
                 p.title AS listing_title,
                 p.category AS listing_category,
+                p.item_condition,
+                p.pickup_location,
                 p.listing_status,
                 img.image_url AS listing_image_url,
                 b.full_name AS buyer_name,
                 s.full_name AS seller_name,
-                ur.review_id AS my_review_id
+                ur.review_id AS my_review_id,
+                ur.star_rating AS my_star_rating,
+                ur.feedback_text AS my_feedback_text
             FROM transaction_orders o
             INNER JOIN product_listings p ON o.listing_id = p.listing_id
             INNER JOIN users b ON o.buyer_id = b.user_id
@@ -120,6 +124,8 @@ public class OrderController {
                     row.put("listing_id", rs.getLong("listing_id"));
                     row.put("listing_title", rs.getString("listing_title"));
                     row.put("listing_category", rs.getString("listing_category"));
+                    row.put("item_condition", rs.getString("item_condition"));
+                    row.put("pickup_location", rs.getString("pickup_location"));
                     row.put("listing_status", rs.getString("listing_status"));
                     row.put("listing_image_url", rs.getString("listing_image_url"));
                     row.put("buyer_id", buyerId);
@@ -139,6 +145,8 @@ public class OrderController {
                     row.put("has_reviewed", hasReviewed);
                     row.put("hasReviewed", hasReviewed);
                     row.put("userReviewed", hasReviewed);
+                    row.put("my_star_rating", rs.getObject("my_star_rating"));
+                    row.put("my_feedback_text", rs.getString("my_feedback_text"));
                     orders.add(row);
                 }
             }

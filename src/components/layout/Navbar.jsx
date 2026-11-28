@@ -22,6 +22,7 @@ import {
   Sparkles,
   CheckCheck,
   Loader2,
+  ShoppingBag,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { useCart } from "@/context/CartContext";
@@ -612,6 +613,14 @@ export default function Navbar() {
                         <ExternalLink className="w-3.5 h-3.5 text-gray-400" />
                       </Link>
                       <Link
+                        href="/orders"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="flex items-center justify-between p-2 rounded hover:bg-gray-100 font-medium text-gray-700"
+                      >
+                        <span>Order History</span>
+                        <ShoppingBag className="w-3.5 h-3.5 text-brand-amber" />
+                      </Link>
+                      <Link
                         href="/watchlist"
                         onClick={() => setAccountMenuOpen(false)}
                         className="flex items-center justify-between p-2 rounded hover:bg-gray-100 font-medium text-gray-700"
@@ -755,6 +764,15 @@ export default function Navbar() {
             <Heart className="w-3.5 h-3.5 text-rose-400" />
             <span>Watchlist</span>
           </Link>
+          {user && (
+            <Link
+              href="/orders"
+              className="hidden sm:flex items-center gap-1 text-sky-300 hover:text-sky-200 font-semibold py-0.5"
+            >
+              <ShoppingBag className="w-3.5 h-3.5 text-sky-400" />
+              <span>Order History</span>
+            </Link>
+          )}
           {user?.account_type === "ADMIN" && (
             <Link
               href="/admin"
@@ -906,6 +924,13 @@ export default function Navbar() {
                   className="p-2 bg-[#232F3E] rounded hover:bg-gray-700 text-center font-medium text-rose-300"
                 >
                   Watchlist
+                </Link>
+                <Link
+                  href="/orders"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="col-span-2 p-2 bg-[#232F3E] rounded hover:bg-gray-700 text-center font-medium text-sky-300"
+                >
+                  Order History
                 </Link>
               </div>
               {user?.account_type === "ADMIN" && (

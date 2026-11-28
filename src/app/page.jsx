@@ -1,5 +1,6 @@
 import React from "react";
 import Link from "next/link";
+import { cookies } from "next/headers";
 import {
   TrendingDown,
   ShieldCheck,
@@ -187,33 +188,78 @@ const FALLBACK_LISTINGS = [
 
 async function getHomepageData() {
   const backendApiUrl = (process.env.BACKEND_API_URL || "http://127.0.0.1:8080").replace(/\/+$/, "");
+  const cookieStore = cookies();
+  const cookieHeader = cookieStore.toString();
+  const headers = cookieHeader ? { Cookie: cookieHeader } : {};
+
+  let listings = FALLBACK_LISTINGS;
+  let categories = [];
+
   try {
-    const response = await fetch(`${backendApiUrl}/api/listings`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(4000),
-    });
-    if (response.ok) {
-      const data = await response.json();
-      if (Array.isArray(data?.listings) && data.listings.length > 0) {
-        return data.listings;
+    const [listingsRes, treeRes] = await Promise.all([
+      fetch(`${backendApiUrl}/api/listings`, {
+        cache: "no-store",
+        headers,
+        signal: AbortSignal.timeout(4000),
+      }),
+      fetch(`${backendApiUrl}/api/categories/tree`, {
+        cache: "no-store",
+        headers,
+        signal: AbortSignal.timeout(4000),
+      }),
+    ]);
+
+    if (listingsRes.ok) {
+      const data = await listingsRes.json();
+      if (Array.isArray(data?.listings)) {
+        listings = data.listings;
+      }
+    }
+    if (treeRes.ok) {
+      const treeData = await treeRes.json();
+      if (Array.isArray(treeData?.categories)) {
+        categories = treeData.categories;
       }
     }
   } catch (err) {
     console.warn("Could not reach Java backend API for homepage, using fallback:", err.message);
   }
-  return FALLBACK_LISTINGS;
+  return { listings, categories };
+}
+
+function collectLeafNames(node) {
+  if (!node) return [];
+  if (!Array.isArray(node.children) || node.children.length === 0) {
+    return node.name ? [node] : [];
+  }
+  return node.children.flatMap(collectLeafNames);
 }
 
 export default async function HomePage() {
-  const listings = await getHomepageData();
+  const { listings, categories } = await getHomepageData();
 
   // Filter Auto-Drop active deals
   const autoDropDeals = listings.filter((item) => Boolean(item.auto_drop_enabled));
 
-  // Category counts
-  const electronicsCount = listings.filter((i) => i.category === "Electronic Devices").length;
-  const furnitureCount = listings.filter((i) => i.category === "Furniture").length;
-  const clothingCount = listings.filter((i) => i.category === "Clothing").length;
+  // Recursive Category Composite counts from /api/categories/tree (fallback to local filter)
+  const findCat = (name) => categories.find((c) => c.name === name);
+  const electronicsNode = findCat("Electronic Devices");
+  const furnitureNode = findCat("Furniture");
+  const clothingNode = findCat("Clothing");
+
+  const electronicsCount = electronicsNode
+    ? electronicsNode.listing_count
+    : listings.filter((i) => i.category === "Electronic Devices").length;
+  const furnitureCount = furnitureNode
+    ? furnitureNode.listing_count
+    : listings.filter((i) => i.category === "Furniture").length;
+  const clothingCount = clothingNode
+    ? clothingNode.listing_count
+    : listings.filter((i) => i.category === "Clothing").length;
+
+  const electronicsLeaves = collectLeafNames(electronicsNode).slice(0, 4);
+  const furnitureLeaves = collectLeafNames(furnitureNode).slice(0, 4);
+  const clothingLeaves = collectLeafNames(clothingNode).slice(0, 4);
 
   return (
     <div className="space-y-10 pb-8">
@@ -319,6 +365,18 @@ export default async function HomePage() {
                 <p className="text-xs text-gray-500 mt-1">
                   Laptops, smartphones, tablets, monitors, and noise-cancelling headphones.
                 </p>
+                {electronicsLeaves.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2.5">
+                    {electronicsLeaves.map((leaf) => (
+                      <span
+                        key={leaf.name}
+                        className="text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-200 px-1.5 py-0.5 rounded"
+                      >
+                        {leaf.name} ({leaf.listing_count})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="p-3 bg-teal-50 text-brand-teal rounded-lg">
                 <Laptop className="w-6 h-6" />
@@ -351,6 +409,18 @@ export default async function HomePage() {
                 <p className="text-xs text-gray-500 mt-1">
                   Solid wood study desks, ergonomic chairs, bookshelves, and bed tables.
                 </p>
+                {furnitureLeaves.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2.5">
+                    {furnitureLeaves.map((leaf) => (
+                      <span
+                        key={leaf.name}
+                        className="text-[10px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 px-1.5 py-0.5 rounded"
+                      >
+                        {leaf.name} ({leaf.listing_count})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="p-3 bg-amber-50 text-amber-600 rounded-lg">
                 <Armchair className="w-6 h-6" />
@@ -383,6 +453,18 @@ export default async function HomePage() {
                 <p className="text-xs text-gray-500 mt-1">
                   Winter jackets, campus casual sneakers, university hoodies, and formal wear.
                 </p>
+                {clothingLeaves.length > 0 && (
+                  <div className="flex flex-wrap gap-1 mt-2.5">
+                    {clothingLeaves.map((leaf) => (
+                      <span
+                        key={leaf.name}
+                        className="text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200 px-1.5 py-0.5 rounded"
+                      >
+                        {leaf.name} ({leaf.listing_count})
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="p-3 bg-indigo-50 text-indigo-600 rounded-lg">
                 <Shirt className="w-6 h-6" />

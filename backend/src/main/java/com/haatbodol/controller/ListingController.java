@@ -6,6 +6,7 @@ import com.haatbodol.model.DepreciationEstimate;
 import com.haatbodol.model.ListingDto;
 import com.haatbodol.patterns.builder.BuiltSqlQuery;
 import com.haatbodol.patterns.builder.ListingQueryBuilder;
+import com.haatbodol.patterns.composite.CatalogHierarchyService;
 import com.haatbodol.patterns.decorator.ListingDecoratorPipeline;
 import com.haatbodol.patterns.proxy.ListingAccessException;
 import com.haatbodol.patterns.proxy.ListingAccessService;
@@ -82,17 +83,20 @@ public class ListingController {
     private final ImageUploadService imageUploadService;
     private final ObjectMapper objectMapper;
     private final ListingAccessService listingAccessProxy;
+    private final CatalogHierarchyService catalogHierarchyService;
 
     public ListingController(
             JwtService jwtService,
             ImageUploadService imageUploadService,
             ObjectMapper objectMapper,
-            @Qualifier("listingAccessProxy") ListingAccessService listingAccessProxy
+            @Qualifier("listingAccessProxy") ListingAccessService listingAccessProxy,
+            CatalogHierarchyService catalogHierarchyService
     ) {
         this.jwtService = jwtService;
         this.imageUploadService = imageUploadService;
         this.objectMapper = objectMapper;
         this.listingAccessProxy = listingAccessProxy;
+        this.catalogHierarchyService = catalogHierarchyService;
     }
 
     /**
@@ -117,11 +121,14 @@ public class ListingController {
                     "Category is required. Allowed values: Electronic Devices, Furniture, Clothing.");
         }
 
-        String matchedCategory = matchAllowed(ALLOWED_CATEGORIES, catStr);
-        if (matchedCategory == null) {
+        String strategyCategory = catalogHierarchyService.resolveStrategyRootCategory(catStr);
+        if (strategyCategory == null) {
+            strategyCategory = matchAllowed(ALLOWED_CATEGORIES, catStr);
+        }
+        if (strategyCategory == null) {
             return errorResponse(HttpStatus.BAD_REQUEST,
                     "Invalid category \"" + catStr + "\". Allowed categories: "
-                            + String.join(", ", ALLOWED_CATEGORIES) + ".");
+                            + String.join(", ", ALLOWED_CATEGORIES) + " or any supported sub-category.");
         }
 
         Double originalPrice = parseDouble(body.get("originalPrice"));
@@ -152,7 +159,7 @@ public class ListingController {
         try {
             DepreciationContext context = new DepreciationContext();
             DepreciationEstimate estimate = context.calculate(
-                    matchedCategory,
+                    strategyCategory,
                     originalPrice,
                     ageInMonths,
                     matchedCondition
@@ -200,8 +207,12 @@ public class ListingController {
             @RequestParam(name = "verified", required = false) String verifiedParam,
             @RequestParam(name = "sort", required = false, defaultValue = "newest") String sort,
             @RequestParam(name = "page", required = false, defaultValue = "1") String pageParam,
-            @RequestParam(name = "limit", required = false, defaultValue = "24") String limitParam
+            @RequestParam(name = "limit", required = false, defaultValue = "24") String limitParam,
+            HttpServletRequest request
     ) {
+        AuthenticatedUser requester = jwtService.extractAuthenticatedUser(request);
+        Long excludedSellerId = requester != null ? requester.getUserId() : null;
+
         String effectiveKeyword = (q != null && !q.isBlank()) ? q : search;
         String effectiveCondition = (condition != null && !condition.isBlank()) ? condition : itemCondition;
         Double minPrice = parseDouble((minPriceParam != null && !minPriceParam.isBlank()) ? minPriceParam : minPriceSnake);
@@ -214,19 +225,34 @@ public class ListingController {
         Integer page = parseInteger(pageParam);
         Integer limit = parseInteger(limitParam);
 
-        BuiltSqlQuery builtQuery = new ListingQueryBuilder()
+        List<String> expandedCategories = catalogHierarchyService.expandCategoryFilter(category);
+        List<String> expandedLocations = catalogHierarchyService.expandLocationFilter(location);
+
+        ListingQueryBuilder queryBuilder = new ListingQueryBuilder()
                 .withKeyword(effectiveKeyword)
-                .withCategory(category)
+                .withExcludedSellerId(excludedSellerId)
                 .withMinPrice(minPrice)
                 .withMaxPrice(maxPrice)
                 .withCondition(effectiveCondition)
-                .withLocation(location)
                 .withAutoDropOnly(autoDropOnly)
                 .withVerifiedOnly(verifiedOnly)
                 .withSort(sort)
                 .withPage(page)
-                .withLimit(limit)
-                .build();
+                .withLimit(limit);
+
+        if (!expandedCategories.isEmpty()) {
+            queryBuilder.withCategories(expandedCategories);
+        } else {
+            queryBuilder.withCategory(category);
+        }
+
+        if (!expandedLocations.isEmpty()) {
+            queryBuilder.withLocations(expandedLocations);
+        } else {
+            queryBuilder.withLocation(location);
+        }
+
+        BuiltSqlQuery builtQuery = queryBuilder.build();
 
         try (Connection conn = DatabasePool.getInstance().getConnection()) {
             long total = 0L;
@@ -558,11 +584,18 @@ public class ListingController {
             return errorResponse(HttpStatus.BAD_REQUEST, "Description is required and must be at least 5 characters.");
         }
 
-        String matchedCategory = matchAllowed(ALLOWED_CATEGORIES, category);
+        String matchedCategory = catalogHierarchyService.resolveCanonicalCategoryName(category);
         if (matchedCategory == null) {
+            matchedCategory = matchAllowed(ALLOWED_CATEGORIES, category);
+        }
+        String strategyCategory = catalogHierarchyService.resolveStrategyRootCategory(category);
+        if (strategyCategory == null) {
+            strategyCategory = matchAllowed(ALLOWED_CATEGORIES, category);
+        }
+        if (matchedCategory == null || strategyCategory == null) {
             return errorResponse(HttpStatus.BAD_REQUEST,
                     "Invalid category \"" + category + "\". Allowed categories: "
-                            + String.join(", ", ALLOWED_CATEGORIES) + ".");
+                            + String.join(", ", ALLOWED_CATEGORIES) + " or any supported sub-category.");
         }
 
         Double originalPrice = parseDouble(originalPriceRaw);
@@ -621,7 +654,7 @@ public class ListingController {
         // 4. Calculate Suggested Resale Price Range using Java Strategy Pattern
         DepreciationContext depreciationContext = new DepreciationContext();
         DepreciationEstimate depreciationResult = depreciationContext.calculate(
-                matchedCategory,
+                strategyCategory,
                 originalPrice,
                 ageInMonths,
                 matchedCondition
@@ -649,7 +682,7 @@ public class ListingController {
             int maxCount = Math.min(passedImageUrls.size(), ImageUploadService.MAX_IMAGES_PER_LISTING);
             finalImageUrls = new ArrayList<>(passedImageUrls.subList(0, maxCount));
         } else {
-            finalImageUrls = List.of(imageUploadService.getCategoryFallbackImage(matchedCategory));
+            finalImageUrls = List.of(imageUploadService.getCategoryFallbackImage(strategyCategory));
         }
 
         // 6. Atomic JDBC Transaction: product_listings + listing_images + auto_drop_configs + seller role

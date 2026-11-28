@@ -1,5 +1,7 @@
 package com.haatbodol.patterns.builder;
 
+import java.util.List;
+
 /**
  * <h2>Pattern 6: Builder Pattern — {@code SqlQueryBuilder}</h2>
  *
@@ -13,6 +15,8 @@ public interface SqlQueryBuilder {
 
     SqlQueryBuilder withCategory(String category);
 
+    SqlQueryBuilder withCategories(List<String> categories);
+
     SqlQueryBuilder withMinPrice(Double minPrice);
 
     SqlQueryBuilder withMaxPrice(Double maxPrice);
@@ -20,6 +24,10 @@ public interface SqlQueryBuilder {
     SqlQueryBuilder withCondition(String condition);
 
     SqlQueryBuilder withLocation(String location);
+
+    SqlQueryBuilder withLocations(List<String> locations);
+
+    SqlQueryBuilder withExcludedSellerId(Long excludedSellerId);
 
     SqlQueryBuilder withAutoDropOnly(Boolean autoDropOnly);
 
