@@ -2,6 +2,8 @@ package com.haatbodol.controller;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.haatbodol.patterns.composite.CartBundleComposite;
+import com.haatbodol.patterns.composite.CartHierarchyAssembler;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import com.haatbodol.security.AuthenticatedUser;
 import com.haatbodol.security.JwtService;
@@ -305,11 +307,24 @@ public class CartController {
     }
 
     private ResponseEntity<Map<String, Object>> cartResponse(List<Map<String, Object>> items) {
+        CartBundleComposite cartTree = CartHierarchyAssembler.fromCartItems(items);
+        Map<String, Object> summary = cartTree.toSummaryMap();
+
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("success", true);
-        resp.put("count", items.size());
+        resp.put("count", cartTree.getItemCount());
         resp.put("items", items);
         resp.put("cartItems", items);
+        resp.put("totalAmount", cartTree.getEffectivePrice());
+        resp.put("total_amount", cartTree.getEffectivePrice());
+        resp.put("totalOriginalPrice", cartTree.getOriginalPrice());
+        resp.put("total_original_price", cartTree.getOriginalPrice());
+        resp.put("totalSavings", cartTree.getTotalSavings());
+        resp.put("total_savings", cartTree.getTotalSavings());
+        resp.put("sellerGroups", summary.get("children"));
+        resp.put("seller_groups", summary.get("children"));
+        resp.put("cartSummary", summary);
+        resp.put("cart_summary", summary);
         return ResponseEntity.ok(resp);
     }
 
