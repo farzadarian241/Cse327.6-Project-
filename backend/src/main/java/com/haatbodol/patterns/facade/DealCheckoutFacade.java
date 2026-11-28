@@ -1,8 +1,12 @@
 package com.haatbodol.patterns.facade;
 
+import com.haatbodol.patterns.adapter.PaymentGateway;
+import com.haatbodol.patterns.adapter.PaymentGatewayRegistry;
+import com.haatbodol.patterns.adapter.PaymentReceipt;
 import com.haatbodol.patterns.observer.MarketplaceEventSubject;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import com.haatbodol.security.AuthenticatedUser;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -41,21 +45,27 @@ public class DealCheckoutFacade {
     private static final SecureRandom RANDOM = new SecureRandom();
     private static final DateTimeFormatter INVOICE_DATE_FMT = DateTimeFormatter.BASIC_ISO_DATE;
 
-    private static final Set<String> ALLOWED_PAYMENT_METHODS = Set.of(
-            "CASH_ON_HANDOVER",
-            "MOBILE_BANKING",
-            "CARD"
-    );
-
     private static final Set<String> ALLOWED_DELIVERY_METHODS = Set.of(
             "CAMPUS_MEETUP",
             "LOCAL_COURIER"
     );
 
     private final MarketplaceEventSubject marketplaceEventSubject;
+    private final PaymentGatewayRegistry paymentGatewayRegistry;
 
     public DealCheckoutFacade(MarketplaceEventSubject marketplaceEventSubject) {
+        this(marketplaceEventSubject, PaymentGatewayRegistry.createDefault());
+    }
+
+    @Autowired
+    public DealCheckoutFacade(
+            MarketplaceEventSubject marketplaceEventSubject,
+            PaymentGatewayRegistry paymentGatewayRegistry
+    ) {
         this.marketplaceEventSubject = marketplaceEventSubject;
+        this.paymentGatewayRegistry = paymentGatewayRegistry != null
+                ? paymentGatewayRegistry
+                : PaymentGatewayRegistry.createDefault();
     }
 
     /**
@@ -289,11 +299,11 @@ public class DealCheckoutFacade {
 
         String rawPayment = firstNonBlank(req, "paymentMethod", "payment_method");
         String paymentMethod = rawPayment != null ? rawPayment.toUpperCase(Locale.ROOT) : "CASH_ON_HANDOVER";
-        if (!ALLOWED_PAYMENT_METHODS.contains(paymentMethod)) {
-            throw new DealCheckoutException(
-                    HttpStatus.BAD_REQUEST,
-                    "Invalid paymentMethod. Allowed: CASH_ON_HANDOVER, MOBILE_BANKING, CARD."
-            );
+        final PaymentGateway paymentGateway;
+        try {
+            paymentGateway = paymentGatewayRegistry.resolve(paymentMethod);
+        } catch (IllegalArgumentException ex) {
+            throw new DealCheckoutException(HttpStatus.BAD_REQUEST, ex.getMessage());
         }
 
         String rawDelivery = firstNonBlank(req, "deliveryMethod", "delivery_method");
@@ -318,10 +328,6 @@ public class DealCheckoutFacade {
                     "Shipping address cannot exceed 255 characters."
             );
         }
-
-        String paymentStatus = ("MOBILE_BANKING".equals(paymentMethod) || "CARD".equals(paymentMethod))
-                ? "PAID"
-                : "PENDING";
 
         List<Long> requestedListingIds = extractListingIds(req);
         List<Map<String, Object>> createdOrders = new ArrayList<>();
@@ -481,6 +487,8 @@ public class DealCheckoutFacade {
                 }
 
                 String invoiceNumber = generateUniqueInvoiceNumber(conn);
+                PaymentReceipt paymentReceipt = paymentGateway.charge(invoiceNumber, finalAgreedPrice, buyerId, req);
+                String paymentStatus = paymentReceipt.paymentStatus();
 
                 String insertOrderSql = """
                         INSERT INTO transaction_orders (
@@ -570,6 +578,10 @@ public class DealCheckoutFacade {
                 orderMap.put("paymentMethod", paymentMethod);
                 orderMap.put("payment_status", paymentStatus);
                 orderMap.put("paymentStatus", paymentStatus);
+                orderMap.put("payment_reference", paymentReceipt.transactionReference());
+                orderMap.put("paymentReference", paymentReceipt.transactionReference());
+                orderMap.put("payment_gateway", paymentReceipt.gatewayName());
+                orderMap.put("paymentGateway", paymentReceipt.gatewayName());
                 orderMap.put("delivery_method", deliveryMethod);
                 orderMap.put("deliveryMethod", deliveryMethod);
                 orderMap.put("delivery_status", "PROCESSING");
