@@ -22,7 +22,8 @@ public class SavingsBadgeDecorator extends ListingPresentationDecorator {
     }
 
     @Override
-    protected void applyDecoration(Map<String, Object> decorators) {
+    public Map<String, Object> getDecorators() {
+        Map<String, Object> decorators = super.getDecorators();
         ListingDto listing = getBaseListing();
         double orig = listing.getOriginalPrice() != null ? listing.getOriginalPrice() : 0.0;
         double current = listing.getCurrentAskingPrice() != null ? listing.getCurrentAskingPrice() : 0.0;
@@ -51,5 +52,6 @@ public class SavingsBadgeDecorator extends ListingPresentationDecorator {
 
         decorators.put("savingsBadge", savingsBadge);
         decorators.put("pricingMeta", pricingMeta);
+        return decorators;
     }
 }

@@ -134,6 +134,7 @@ class ListingDecoratorPipelineTest {
         assertNull(ListingDecoratorPipeline.decorate(null));
 
         ListingDto dto = sampleListing();
+        assertTrue(new BaseListingComponent(dto).getDecorators().isEmpty());
         dto.setImageUrl(null);
         dto.setNextDropAt(Instant.now().minus(1, ChronoUnit.HOURS).toString());
 

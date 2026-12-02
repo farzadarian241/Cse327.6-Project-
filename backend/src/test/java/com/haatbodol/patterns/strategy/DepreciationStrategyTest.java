@@ -106,15 +106,15 @@ class DepreciationStrategyTest {
 
     @Test
     void depreciationContextResolvesSwapsAndExecutesStrategies() {
-        DepreciationContext context = new DepreciationContext();
+        assertInstanceOf(ElectronicsDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Electronic Devices"));
+        assertInstanceOf(ElectronicsDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Used Laptop"));
+        assertInstanceOf(FurnitureDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Furniture"));
+        assertInstanceOf(FurnitureDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Study Desk"));
+        assertInstanceOf(ClothingDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Clothing"));
+        assertInstanceOf(ClothingDepreciationStrategy.class, DepreciationStrategyResolver.resolve("Winter Jacket"));
+        assertInstanceOf(ElectronicsDepreciationStrategy.class, DepreciationStrategyResolver.resolve(null));
 
-        assertInstanceOf(ElectronicsDepreciationStrategy.class, context.resolveStrategy("Electronic Devices"));
-        assertInstanceOf(ElectronicsDepreciationStrategy.class, context.resolveStrategy("Used Laptop"));
-        assertInstanceOf(FurnitureDepreciationStrategy.class, context.resolveStrategy("Furniture"));
-        assertInstanceOf(FurnitureDepreciationStrategy.class, context.resolveStrategy("Study Desk"));
-        assertInstanceOf(ClothingDepreciationStrategy.class, context.resolveStrategy("Clothing"));
-        assertInstanceOf(ClothingDepreciationStrategy.class, context.resolveStrategy("Winter Jacket"));
-        assertInstanceOf(ElectronicsDepreciationStrategy.class, context.resolveStrategy(null));
+        DepreciationContext context = new DepreciationContext();
 
         // Runtime strategy swapping
         FurnitureDepreciationStrategy furniture = new FurnitureDepreciationStrategy();
@@ -122,8 +122,9 @@ class DepreciationStrategyTest {
         assertEquals(furniture, context.getStrategy());
         assertEquals("Furniture", context.calculate(5000.0, 5, "Good").getCategory());
 
-        // Category-aware calculate updates active strategy and returns matching estimate
-        DepreciationEstimate clothingEstimate = context.calculate("Clothing", 4000.0, 0, "Like New");
+        // Swapping via resolver
+        context.setStrategy(DepreciationStrategyResolver.resolve("Clothing"));
+        DepreciationEstimate clothingEstimate = context.calculate(4000.0, 0, "Like New");
         assertEquals("Clothing", clothingEstimate.getCategory());
         assertInstanceOf(ClothingDepreciationStrategy.class, context.getStrategy());
 

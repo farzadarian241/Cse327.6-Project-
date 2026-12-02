@@ -33,7 +33,8 @@ public class AutoDropCountdownDecorator extends ListingPresentationDecorator {
     }
 
     @Override
-    protected void applyDecoration(Map<String, Object> decorators) {
+    public Map<String, Object> getDecorators() {
+        Map<String, Object> decorators = super.getDecorators();
         ListingDto listing = getBaseListing();
         boolean isAutoDropActive = Boolean.TRUE.equals(listing.getAutoDropEnabled())
                 && !Boolean.TRUE.equals(listing.getIsHalted());
@@ -58,7 +59,7 @@ public class AutoDropCountdownDecorator extends ListingPresentationDecorator {
             inactiveMeta.put("minReservePrice", minReserve);
             inactiveMeta.put("formattedNextDropPrice", null);
             decorators.put("auctionMeta", inactiveMeta);
-            return;
+            return decorators;
         }
 
         double nextDropPrice = Math.max(minReserve, Math.round(currentPrice * dropMultiplier));
@@ -106,6 +107,7 @@ public class AutoDropCountdownDecorator extends ListingPresentationDecorator {
 
         decorators.put("autoDropBadge", autoDropBadge);
         decorators.put("auctionMeta", auctionMeta);
+        return decorators;
     }
 
     private static String formatPercentage(double pct) {

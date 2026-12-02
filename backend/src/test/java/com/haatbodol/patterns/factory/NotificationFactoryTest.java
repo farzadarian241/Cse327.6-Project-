@@ -6,6 +6,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -112,5 +113,27 @@ class NotificationFactoryTest {
         assertThrows(IllegalArgumentException.class, () -> NotificationFactory.createNotification(null, Map.of()));
         assertThrows(IllegalArgumentException.class, () -> NotificationFactory.createNotification("   ", Map.of()));
         assertThrows(IllegalArgumentException.class, () -> NotificationFactory.createNotification("UNKNOWN_EVENT", Map.of()));
+    }
+
+    @Test
+    void concreteCreatorsAndSingletonRegistryImplementFactoryMethodPattern() {
+        NotificationFactoryRegistry registry1 = NotificationFactoryRegistry.getInstance();
+        NotificationFactoryRegistry registry2 = NotificationFactoryRegistry.getInstance();
+        assertSame(registry1, registry2);
+
+        assertInstanceOf(PriceDropNotificationCreator.class, registry1.getCreator("PRICE_DROP"));
+        assertInstanceOf(PriceDropNotificationCreator.class, registry1.getCreator("price_dropped"));
+        assertInstanceOf(OfferReceivedNotificationCreator.class, registry1.getCreator("OFFER_RECEIVED"));
+        assertInstanceOf(OfferCounteredNotificationCreator.class, registry1.getCreator("OFFER_COUNTERED"));
+        assertInstanceOf(OfferAcceptedNotificationCreator.class, registry1.getCreator("OFFER_ACCEPTED"));
+        assertInstanceOf(OfferRejectedNotificationCreator.class, registry1.getCreator("OFFER_REJECTED"));
+        assertInstanceOf(ModerationNotificationCreator.class, registry1.getCreator("LISTING_MODERATED"));
+
+        NotificationCreator creator = new PriceDropNotificationCreator();
+        MarketplaceNotification product = creator.createNotification(
+                Map.of("userId", 9L, "listingId", 12L, "listingTitle", "iPad", "oldPrice", 30000, "newPrice", 27000)
+        );
+        assertInstanceOf(PriceDropNotification.class, product);
+        assertEquals("IN_APP", product.getDeliveryChannel());
     }
 }

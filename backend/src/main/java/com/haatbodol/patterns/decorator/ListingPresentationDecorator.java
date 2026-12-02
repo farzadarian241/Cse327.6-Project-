@@ -37,9 +37,7 @@ public abstract class ListingPresentationDecorator implements ListingPresentatio
 
     @Override
     public Map<String, Object> getDecorators() {
-        Map<String, Object> merged = new LinkedHashMap<>(wrappedComponent.getDecorators());
-        applyDecoration(merged);
-        return merged;
+        return new LinkedHashMap<>(wrappedComponent.getDecorators());
     }
 
     @Override
@@ -48,14 +46,6 @@ public abstract class ListingPresentationDecorator implements ListingPresentatio
         presentation.put("decorators", getDecorators());
         return presentation;
     }
-
-    /**
-     * Hook method overridden by each concrete decorator to populate its specific badge
-     * and metadata entries in the presentation {@code decorators} map.
-     *
-     * @param decorators mutable copy of the accumulated decorators map
-     */
-    protected abstract void applyDecoration(Map<String, Object> decorators);
 
     /**
      * Formats a BDT monetary amount with US comma grouping and the Taka symbol (e.g., {@code ৳58,000}).

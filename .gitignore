@@ -50,3 +50,6 @@ next-env.d.ts
 # agent skills (local tooling only - never commit these)
 /.opencode/
 /.agents/
+
+# local lecture slides (never commit)
+cse327 final design patterns/

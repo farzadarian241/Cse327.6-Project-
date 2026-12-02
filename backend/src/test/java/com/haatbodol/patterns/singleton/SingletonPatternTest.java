@@ -1,6 +1,7 @@
 package com.haatbodol.patterns.singleton;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.stereotype.Component;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Modifier;
@@ -13,6 +14,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -29,6 +31,7 @@ class SingletonPatternTest {
         Constructor<?>[] schedulerConstructors = AutoDropScheduler.class.getDeclaredConstructors();
         assertEquals(1, schedulerConstructors.length);
         assertTrue(Modifier.isPrivate(schedulerConstructors[0].getModifiers()));
+        assertFalse(AutoDropScheduler.class.isAnnotationPresent(Component.class));
     }
 
     @Test

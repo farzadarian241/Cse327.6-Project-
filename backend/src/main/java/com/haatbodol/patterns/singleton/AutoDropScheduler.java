@@ -1,12 +1,9 @@
 package com.haatbodol.patterns.singleton;
 
-import com.haatbodol.patterns.factory.NotificationFactory;
+import com.haatbodol.patterns.factory.NotificationCreator;
 import com.haatbodol.patterns.observer.MarketplaceEventSubject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.sql.Connection;
@@ -29,8 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link AtomicBoolean} mutex lock so scheduled 60-second ticks and manual Admin triggers
  * never execute overlapping Dutch Auction price-reduction cycles.</p>
  */
-@Component
-public class AutoDropScheduler {
+public final class AutoDropScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(AutoDropScheduler.class);
     private static final double DEFAULT_DROP_PERCENTAGE = 5.0;
@@ -90,11 +86,6 @@ public class AutoDropScheduler {
      */
     private AutoDropScheduler() {
         this.eventSubject = MarketplaceEventSubject.createDefault();
-        synchronized (AutoDropScheduler.class) {
-            if (instance == null) {
-                instance = this;
-            }
-        }
     }
 
     /**
@@ -113,25 +104,14 @@ public class AutoDropScheduler {
     }
 
     /**
-     * Injects the Spring-managed {@link MarketplaceEventSubject} bean so scheduled and
-     * manual Admin triggers broadcast through the active Spring Observer pipeline.
+     * Injects the Spring-managed {@link MarketplaceEventSubject} bean onto the sole
+     * Singleton instance so scheduled and manual Admin triggers broadcast through the
+     * active Spring Observer pipeline.
      */
-    @Autowired
     public void setEventSubject(MarketplaceEventSubject eventSubject) {
         if (eventSubject != null) {
             this.eventSubject = eventSubject;
-            if (instance != null && instance != this) {
-                instance.eventSubject = eventSubject;
-            }
         }
-    }
-
-    /**
-     * Periodic background tick running every 60 seconds after an initial 60-second startup delay.
-     */
-    @Scheduled(fixedDelay = 60000, initialDelay = 60000)
-    public void scheduledAutoDropCycle() {
-        runDueDrops();
     }
 
     /**
@@ -179,7 +159,7 @@ public class AutoDropScheduler {
 
                 if (outcome.eventPayload != null) {
                     getActiveEventSubject().notifyObservers(
-                            NotificationFactory.TYPE_PRICE_DROP,
+                            NotificationCreator.TYPE_PRICE_DROP,
                             outcome.eventPayload
                     );
                 }

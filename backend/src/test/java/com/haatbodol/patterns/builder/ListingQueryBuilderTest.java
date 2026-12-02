@@ -157,4 +157,51 @@ class ListingQueryBuilderTest {
                 query.getParameters()
         );
     }
+
+    @Test
+    void directorDrivesMultipleConcreteBuildersWithSameConstructionSequence() {
+        ListingQueryDirector director = new ListingQueryDirector(new ListingQueryBuilder());
+
+        BuiltSqlQuery defaultBrowse = director.constructDefaultBrowse(1, 10);
+        assertTrue(defaultBrowse.getDataSql().contains("WHERE p.listing_status = 'AVAILABLE'"));
+        assertTrue(defaultBrowse.getDataSql().contains("ORDER BY p.published_at DESC, p.listing_id DESC"));
+        assertEquals(List.of(10, 0), defaultBrowse.getDataParameters());
+
+        director.setBuilder(new ListingQueryBuilder());
+        BuiltSqlQuery autoDropFeed = director.constructAutoDropFeed("MacBook", 2, 5);
+        assertTrue(autoDropFeed.getDataSql().contains("p.auto_drop_enabled = 1"));
+        assertTrue(autoDropFeed.getDataSql().contains("adc.next_drop_at ASC"));
+        assertEquals(List.of("%MacBook%", "%MacBook%", "%MacBook%"), autoDropFeed.getParameters());
+        assertEquals(5, autoDropFeed.getLimit());
+        assertEquals(5, autoDropFeed.getOffset());
+
+        ListingSearchCriteria criteria = new ListingSearchCriteria(
+                "Desk",
+                "Furniture",
+                null,
+                1000.0,
+                9000.0,
+                "Good",
+                "Dhaka",
+                null,
+                null,
+                false,
+                true,
+                "price_asc",
+                1,
+                20
+        );
+
+        director.setBuilder(new ListingQueryBuilder());
+        BuiltSqlQuery publicQuery = director.constructFilteredSearch(criteria);
+        assertTrue(publicQuery.getDataSql().contains("p.listing_status = 'AVAILABLE'"));
+        assertTrue(publicQuery.getDataSql().contains("u.is_campus_verified = 1"));
+
+        // Same Director sequence with a second ConcreteBuilder (ModerationListingQueryBuilder)
+        director.setBuilder(new ModerationListingQueryBuilder());
+        BuiltSqlQuery moderationQuery = director.constructFilteredSearch(criteria);
+        assertFalse(moderationQuery.getDataSql().contains("p.listing_status = 'AVAILABLE'"));
+        assertTrue(moderationQuery.getDataSql().contains("u.is_campus_verified = 1"));
+        assertEquals(publicQuery.getParameters(), moderationQuery.getParameters());
+    }
 }

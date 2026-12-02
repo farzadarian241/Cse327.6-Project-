@@ -1,7 +1,8 @@
 package com.haatbodol.patterns.observer;
 
 import com.haatbodol.patterns.factory.MarketplaceNotification;
-import com.haatbodol.patterns.factory.NotificationFactory;
+import com.haatbodol.patterns.factory.NotificationCreator;
+import com.haatbodol.patterns.factory.NotificationFactoryRegistry;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,8 +50,10 @@ public class EmailGatewayObserver implements MarketplaceObserver {
         Map<String, Object> safePayload = payload != null ? payload : Map.of();
 
         String normalizedType;
+        NotificationCreator creator;
         try {
-            normalizedType = NotificationFactory.normalizeType(eventType);
+            normalizedType = NotificationCreator.normalizeType(eventType);
+            creator = NotificationFactoryRegistry.getInstance().getCreator(normalizedType);
         } catch (IllegalArgumentException ex) {
             log.warn("EmailGatewayObserver skipped unsupported event type: {}", eventType);
             return;
@@ -58,7 +61,7 @@ public class EmailGatewayObserver implements MarketplaceObserver {
 
         List<Recipient> recipients = resolveRecipients(normalizedType, safePayload);
         if (recipients.isEmpty()) {
-            MarketplaceNotification fallback = NotificationFactory.createNotification(normalizedType, safePayload, "EMAIL");
+            MarketplaceNotification fallback = creator.createNotification(safePayload, "EMAIL");
             log.info("[SIMULATED EMAIL] type={} | subject=\"{}\" | body=\"{}\" | actionUrl={}",
                     fallback.getNotificationType(),
                     fallback.getTitle(),
@@ -72,11 +75,7 @@ public class EmailGatewayObserver implements MarketplaceObserver {
             if (recipient.userId != null) {
                 perUserPayload.put("userId", recipient.userId);
             }
-            MarketplaceNotification emailNotif = NotificationFactory.createNotification(
-                    normalizedType,
-                    perUserPayload,
-                    "EMAIL"
-            );
+            MarketplaceNotification emailNotif = creator.createNotification(perUserPayload, "EMAIL");
             log.info("[SIMULATED EMAIL] to={} (userId={}) | type={} | subject=\"{}\" | body=\"{}\" | actionUrl={}",
                     recipient.email,
                     recipient.userId,
@@ -119,7 +118,7 @@ public class EmailGatewayObserver implements MarketplaceObserver {
             return recipients;
         }
 
-        if (NotificationFactory.TYPE_PRICE_DROP.equals(normalizedType)) {
+        if (NotificationCreator.TYPE_PRICE_DROP.equals(normalizedType)) {
             Long listingId = toLong(firstValue(payload, "listingId", "listing_id"));
             if (listingId != null && listingId > 0L) {
                 try (Connection conn = DatabasePool.getInstance().getConnection();

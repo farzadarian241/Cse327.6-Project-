@@ -1,7 +1,8 @@
 package com.haatbodol.patterns.observer;
 
 import com.haatbodol.patterns.factory.MarketplaceNotification;
-import com.haatbodol.patterns.factory.NotificationFactory;
+import com.haatbodol.patterns.factory.NotificationCreator;
+import com.haatbodol.patterns.factory.NotificationFactoryRegistry;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -63,8 +64,10 @@ public class InAppNotificationObserver implements MarketplaceObserver {
         }
         Map<String, Object> safePayload = payload != null ? payload : Map.of();
         String normalizedType;
+        NotificationCreator creator;
         try {
-            normalizedType = NotificationFactory.normalizeType(eventType);
+            normalizedType = NotificationCreator.normalizeType(eventType);
+            creator = NotificationFactoryRegistry.getInstance().getCreator(normalizedType);
         } catch (IllegalArgumentException ex) {
             log.warn("Ignoring unsupported notification event type: {}", eventType);
             return;
@@ -82,11 +85,7 @@ public class InAppNotificationObserver implements MarketplaceObserver {
             for (Long recipientId : recipientIds) {
                 Map<String, Object> perUserPayload = new LinkedHashMap<>(safePayload);
                 perUserPayload.put("userId", recipientId);
-                MarketplaceNotification notification = NotificationFactory.createNotification(
-                        normalizedType,
-                        perUserPayload,
-                        "IN_APP"
-                );
+                MarketplaceNotification notification = creator.createNotification(perUserPayload, "IN_APP");
 
                 ps.setLong(1, recipientId);
                 if (notification.getListingId() != null) {
@@ -126,7 +125,7 @@ public class InAppNotificationObserver implements MarketplaceObserver {
             }
         }
 
-        if (recipients.isEmpty() && NotificationFactory.TYPE_PRICE_DROP.equals(normalizedType)) {
+        if (recipients.isEmpty() && NotificationCreator.TYPE_PRICE_DROP.equals(normalizedType)) {
             Long listingId = toLong(firstValue(payload, "listingId", "listing_id"));
             if (listingId != null && listingId > 0L) {
                 try (Connection conn = DatabasePool.getInstance().getConnection();

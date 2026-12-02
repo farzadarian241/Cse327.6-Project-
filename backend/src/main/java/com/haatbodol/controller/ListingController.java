@@ -6,12 +6,15 @@ import com.haatbodol.model.DepreciationEstimate;
 import com.haatbodol.model.ListingDto;
 import com.haatbodol.patterns.builder.BuiltSqlQuery;
 import com.haatbodol.patterns.builder.ListingQueryBuilder;
+import com.haatbodol.patterns.builder.ListingQueryDirector;
+import com.haatbodol.patterns.builder.ListingSearchCriteria;
 import com.haatbodol.patterns.composite.CatalogHierarchyService;
 import com.haatbodol.patterns.decorator.ListingDecoratorPipeline;
 import com.haatbodol.patterns.proxy.ListingAccessException;
 import com.haatbodol.patterns.proxy.ListingAccessService;
 import com.haatbodol.patterns.singleton.DatabasePool;
 import com.haatbodol.patterns.strategy.DepreciationContext;
+import com.haatbodol.patterns.strategy.DepreciationStrategyResolver;
 import com.haatbodol.security.AuthenticatedUser;
 import com.haatbodol.security.JwtService;
 import com.haatbodol.service.ImageUploadService;
@@ -157,9 +160,10 @@ public class ListingController {
         }
 
         try {
-            DepreciationContext context = new DepreciationContext();
+            DepreciationContext context = new DepreciationContext(
+                    DepreciationStrategyResolver.resolve(strategyCategory)
+            );
             DepreciationEstimate estimate = context.calculate(
-                    strategyCategory,
                     originalPrice,
                     ageInMonths,
                     matchedCondition
@@ -228,31 +232,24 @@ public class ListingController {
         List<String> expandedCategories = catalogHierarchyService.expandCategoryFilter(category);
         List<String> expandedLocations = catalogHierarchyService.expandLocationFilter(location);
 
-        ListingQueryBuilder queryBuilder = new ListingQueryBuilder()
-                .withKeyword(effectiveKeyword)
-                .withExcludedSellerId(excludedSellerId)
-                .withMinPrice(minPrice)
-                .withMaxPrice(maxPrice)
-                .withCondition(effectiveCondition)
-                .withAutoDropOnly(autoDropOnly)
-                .withVerifiedOnly(verifiedOnly)
-                .withSort(sort)
-                .withPage(page)
-                .withLimit(limit);
-
-        if (!expandedCategories.isEmpty()) {
-            queryBuilder.withCategories(expandedCategories);
-        } else {
-            queryBuilder.withCategory(category);
-        }
-
-        if (!expandedLocations.isEmpty()) {
-            queryBuilder.withLocations(expandedLocations);
-        } else {
-            queryBuilder.withLocation(location);
-        }
-
-        BuiltSqlQuery builtQuery = queryBuilder.build();
+        ListingQueryDirector queryDirector = new ListingQueryDirector(new ListingQueryBuilder());
+        ListingSearchCriteria criteria = new ListingSearchCriteria(
+                effectiveKeyword,
+                category,
+                expandedCategories,
+                minPrice,
+                maxPrice,
+                effectiveCondition,
+                location,
+                expandedLocations,
+                excludedSellerId,
+                autoDropOnly,
+                verifiedOnly,
+                sort,
+                page,
+                limit
+        );
+        BuiltSqlQuery builtQuery = queryDirector.constructFilteredSearch(criteria);
 
         try (Connection conn = DatabasePool.getInstance().getConnection()) {
             long total = 0L;
@@ -652,9 +649,10 @@ public class ListingController {
         }
 
         // 4. Calculate Suggested Resale Price Range using Java Strategy Pattern
-        DepreciationContext depreciationContext = new DepreciationContext();
+        DepreciationContext depreciationContext = new DepreciationContext(
+                DepreciationStrategyResolver.resolve(strategyCategory)
+        );
         DepreciationEstimate depreciationResult = depreciationContext.calculate(
-                strategyCategory,
                 originalPrice,
                 ageInMonths,
                 matchedCondition

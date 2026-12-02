@@ -19,7 +19,8 @@ public class CampusVerifiedDecorator extends ListingPresentationDecorator {
     }
 
     @Override
-    protected void applyDecoration(Map<String, Object> decorators) {
+    public Map<String, Object> getDecorators() {
+        Map<String, Object> decorators = super.getDecorators();
         ListingDto listing = getBaseListing();
         if (Boolean.TRUE.equals(listing.getIsCampusVerified())) {
             Map<String, Object> verifiedBadge = new LinkedHashMap<>();
@@ -30,5 +31,6 @@ public class CampusVerifiedDecorator extends ListingPresentationDecorator {
         } else {
             decorators.put("campusVerifiedBadge", null);
         }
+        return decorators;
     }
 }

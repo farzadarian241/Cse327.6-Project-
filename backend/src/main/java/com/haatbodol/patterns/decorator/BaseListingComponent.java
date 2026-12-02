@@ -32,7 +32,7 @@ public class BaseListingComponent implements ListingPresentationComponent {
      */
     public BaseListingComponent(ListingDto listing) {
         this.baseListing = normalizeListing(listing);
-        this.decorators = createEmptyDecoratorsMap();
+        this.decorators = new LinkedHashMap<>();
     }
 
     private ListingDto normalizeListing(ListingDto raw) {
@@ -99,16 +99,6 @@ public class BaseListingComponent implements ListingPresentationComponent {
             return DEFAULT_CLOTHING_IMAGE;
         }
         return DEFAULT_ELECTRONICS_IMAGE;
-    }
-
-    private static Map<String, Object> createEmptyDecoratorsMap() {
-        Map<String, Object> map = new LinkedHashMap<>();
-        map.put("savingsBadge", null);
-        map.put("autoDropBadge", null);
-        map.put("campusVerifiedBadge", null);
-        map.put("pricingMeta", null);
-        map.put("auctionMeta", null);
-        return map;
     }
 
     private static boolean hasText(String value) {
